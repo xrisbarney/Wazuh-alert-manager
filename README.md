@@ -10,7 +10,7 @@ triage actually takes.
 
 ![The alert queue, an alert with its SLA and indicators, a case opened automatically by an automation rule with its linked alerts, the automation runtime, and the threat-intelligence sources](docs/media/demo.gif)
 
-<sub>Recorded on a lab stack running the v3.0.0-rc.1 pre-release, which is where the SLA column, enrichment filter and queue data grid come from. The v2.0.3 stable release that the install command above gives you looks a little different.</sub>
+<sub>Recorded on a lab stack running the v3.0.0-rc.1 pre-release, which is where the SLA column, enrichment filter and queue data grid come from. The v2.0.4 stable release that the install command above gives you looks a little different.</sub>
 
 Wazuh tells you *that* something happened. This plugin is where your team
 decides *what was done about it* — without leaving the dashboard, and without
@@ -86,19 +86,19 @@ guide. In-repo reference lives in [`docs/`](./docs/):
 
 ## Status
 
-**v2.0.3 is the current stable release**, and the install command above picks
+**v2.0.4 is the current stable release**, and the install command above picks
 it. **v3.0.0-rc.1** is published as a pre-release for testing:
 
 ```bash
 curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0-rc.1/install.sh   | sudo bash -s -- --version 3.0.0-rc.1
 ```
 
-Take the installer from the RC release itself, as shown — the 2.0.3 installer
+Take the installer from the RC release itself, as shown — the 2.0.4 installer
 does not know about OpenSearch Dashboards 3.6.0 and will refuse a Wazuh 5.0
 dashboard. A pre-release is never selected automatically, so stable installs
-stay on 2.0.3 until you ask for the RC by version.
+stay on 2.0.4 until you ask for the RC by version.
 
-What 3.0 adds over 2.0.3:
+What 3.0 adds over the 2.0 line:
 
 - **Wazuh 5.0 support.** One plugin, one source tree, both lines: a 4.x build
   reads `wazuh-alerts-*`, a 5.0 build reads the `wazuh-findings-v5-*` data
