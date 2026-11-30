@@ -14,6 +14,7 @@ reference: the detail that used to live in a very long README.
 | [Features](./features.md) | What v2.0 added over the original plugin |
 | [Limitations](./limitations.md) | Known limitations, and what is coming |
 | [Development](./development.md) | Building from source, the CI matrix, how releases are cut |
+| [Wazuh 4.14.11](./wazuh-4.14.11-validation.md) | Why no artifact is built for Dashboard 2.19.7 |
 
 Security questions — threat model, egress, secrets, how to audit it yourself —
 are in [SECURITY.md](../SECURITY.md).

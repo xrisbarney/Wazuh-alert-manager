@@ -36,7 +36,7 @@ BACKUP_DIR="/var/lib/wazuh-alert-manager/backups"
 
 # OSD version -> Wazuh release this artifact targets. Anything not listed here
 # is refused: the installer must never guess.
-SUPPORTED_OSD_VERSIONS="2.19.1 2.19.2 2.19.3 2.19.4 2.19.5 2.19.6 2.19.7"
+SUPPORTED_OSD_VERSIONS="2.19.1 2.19.2 2.19.3 2.19.4 2.19.5 2.19.6"
 
 # Optional signature verification (minisign). Not required, but used when both
 # the tool and a trusted public key are present.

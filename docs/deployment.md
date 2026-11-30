@@ -19,7 +19,7 @@ user, volumes and environment variables). Tags are the Wazuh version, plus a
 
 ```bash
 docker pull ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:4.14.10
-docker pull ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:4.14.10-wam2.0.4
+docker pull ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:4.14.10-wam2.0.5
 ```
 
 Swap it in for `wazuh/wazuh-dashboard:4.14.10` in your compose file or
@@ -31,7 +31,7 @@ Dockerfile builds any supported pair locally:
 ```bash
 docker build -f docker/Dockerfile \
   --build-arg WAZUH_VERSION=4.14.10 --build-arg OSD_VERSION=2.19.6 \
-  --build-arg PLUGIN_VERSION=2.0.4 -t wazuh-dashboard-alert-manager:4.14.10 .
+  --build-arg PLUGIN_VERSION=2.0.5 -t wazuh-dashboard-alert-manager:4.14.10 .
 ```
 
 Or build a custom image yourself:
