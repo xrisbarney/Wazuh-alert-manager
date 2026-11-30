@@ -1,0 +1,66 @@
+<!-- Moved out of README.md so the README can stay a landing page.
+     Content is unchanged except for the heading level and cross-links. -->
+
+# Reporting, SLA metrics and attack paths
+
+## Reporting & SLA metrics
+
+The **Reports** tab (`server/routes/reports.ts`, `public/components/reports_view.tsx`)
+computes, for a selected time period (last 24h/7d/30d/90d):
+
+- **Mean time to assign (MTTA)**: average of (first assignment timestamp -
+  alert timestamp), across alerts that were ever assigned in the period.
+- **Mean time to resolve (MTTR)**: average of (last "closed" status-change
+  timestamp - alert timestamp), across alerts closed in the period.
+- **SLA compliance**: each closed alert is checked against a target
+  resolution time based on its rule level:
+
+  | Severity | Rule level | Target |
+  |---|---|---|
+  | Critical | 12+ | 1 hour |
+  | High | 7-11 | 4 hours |
+  | Medium | 4-6 | 24 hours |
+  | Low | 0-3 | 3 days |
+
+  Compliance % = alerts resolved within their tier's target / all resolved
+  alerts with a tracked SLA in the period. The breakdown table shows this
+  per severity tier so you can see e.g. "Critical: 8/10 within SLA" rather
+  than just one blended number.
+
+Both MTTA and MTTR are derived from each alert's own `history` array (the
+same audit trail the flyout shows you), not a separate metrics pipeline -
+so what you see in Reports is always consistent with what you see on an
+individual alert.
+
+## Attack path analysis
+
+A case's **Attack Path** tab (`server/lib/attack_graph.ts`,
+`server/routes/attack_path.ts`, `public/components/attack_path_view.tsx`)
+turns the case's linked alerts into an entity graph and a kill-chain
+narrative, entirely from data already on each alert - no new data
+collection, no extra index:
+
+1. **Entity extraction**: each alert contributes a `host` node
+   (`agent.name`), zero or more `user` nodes (`data.srcuser`/`data.dstuser`),
+   and zero or more `technique` nodes (`rule.mitre.id`/`rule.mitre.technique`,
+   when Wazuh's MITRE mapping populated them). Entities that appear in
+   multiple alerts are deduplicated and counted.
+2. **Edges**: within a single alert, every entity present is connected to
+   every other entity present - e.g. an alert with a host, a user, and a
+   technique produces three edges. The Attack Graph view renders those
+   relationships as an interactive node-link graph and lets the analyst move,
+   focus, and inspect nodes without changing the underlying evidence.
+3. **Kill-chain phases**: alerts are grouped by MITRE tactic and sorted
+   into the standard ATT&CK kill-chain order (Reconnaissance -> ... ->
+   Impact), independent of raw timestamp order - so a Discovery-phase
+   alert that happened to log after an Impact-phase one still shows up in
+   the right conceptual phase.
+4. **Chronological hop list**: the same alerts, this time sorted by
+   `@timestamp`, one "hop" per alert with its host/users/techniques/tactics
+   - this is the actual sequence of what the system saw happen, as
+   opposed to the phase grouping's conceptual ordering.
+
+This first pass deliberately does *not* attempt path-finding (see below)
+- it's descriptive, not predictive: it shows you what's in the case, not
+what path an attacker most likely took between two points you didn't
+already link together.
