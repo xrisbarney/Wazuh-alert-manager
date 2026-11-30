@@ -1,4 +1,4 @@
-# Wazuh Alert Manager v3.0.0-rc.1
+# Wazuh Alert Manager v3.0.0-rc.2
 
 **Pre-release.** The 2.0 line remains the latest stable release and is
 untouched by this tag. The final 3.0.0 waits for Wazuh 5.0 GA.
