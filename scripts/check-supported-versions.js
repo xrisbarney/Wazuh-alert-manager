@@ -32,9 +32,14 @@ async function main() {
   // Prerelease rows (release candidates, betas) are tracked deliberately and
   // are not expected to appear in the final-tag comparison. They are still
   // verified against the exact upstream OSD version below.
-  const finalDeclared = declared.filter((entry) => !entry.prerelease);
+  const finalDeclared = declared.filter((entry) => !entry.prerelease && !entry.blocked);
   const prereleaseDeclared = declared.filter((entry) => entry.prerelease);
-  const declaredVersions = unique(finalDeclared.map((entry) => entry.wazuhVersion));
+  // Blocked rows are upstream releases we deliberately do NOT build for. They
+  // still have to be declared (so this check stays honest about what exists),
+  // but their OSD version must be absent from the installer and the release
+  // matrix, not present in them.
+  const blockedDeclared = declared.filter((entry) => entry.blocked);
+  const declaredVersions = unique(declared.filter((entry) => !entry.prerelease).map((entry) => entry.wazuhVersion));
 
   if (!sameValues(officialVersions, declaredVersions)) {
     const missing = officialVersions.filter((version) => !declaredVersions.includes(version));
@@ -73,12 +78,25 @@ async function main() {
   const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'build-and-release.yml'), 'utf8');
   const workflowOsd = unique([...workflow.matchAll(/osdVersion:\s*"([^"]+)"/g)].map((match) => match[1]));
 
+  const blockedOsd = unique(blockedDeclared.map((entry) => entry.osdVersion))
+    .filter((version) => !expectedOsd.includes(version));
+  const blockedInInstaller = blockedOsd.filter((version) => installerOsd.includes(version));
+  if (blockedInInstaller.length) {
+    throw new Error(`Installer offers blocked OSD target(s) ${blockedInInstaller.join(', ')}: ${
+      blockedDeclared.map((entry) => `${entry.wazuhVersion} - ${entry.blocked}`).join('; ')}`);
+  }
+
   const missingFromInstaller = expectedOsd.filter((version) => !installerOsd.includes(version));
   const unexpectedInInstaller = installerOsd.filter((version) => !expectedOsd.includes(version) &&
     !prereleaseDeclared.some((entry) => entry.osdVersion === version));
   if (missingFromInstaller.length || unexpectedInInstaller.length) {
     throw new Error(`Installer targets ${installerOsd.join(', ')}; expected ${expectedOsd.join(', ')}`);
   }
+  const blockedInWorkflow = blockedOsd.filter((version) => workflowOsd.includes(version));
+  if (blockedInWorkflow.length) {
+    throw new Error(`Release CI builds blocked OSD target(s) ${blockedInWorkflow.join(', ')}`);
+  }
+
   const missingFromWorkflow = expectedOsd.filter((version) => !workflowOsd.includes(version));
   const unexpectedInWorkflow = workflowOsd.filter((version) => !expectedOsd.includes(version) &&
     !prereleaseDeclared.some((entry) => entry.osdVersion === version));
@@ -88,7 +106,8 @@ async function main() {
 
   console.log(
     `Compatibility matrix is current: ${declaredVersions.length} Wazuh patches, ${expectedOsd.length} OSD artifacts` +
-      (prereleaseDeclared.length ? `, ${prereleaseDeclared.length} prerelease target(s) tracked` : '') + '.'
+      (prereleaseDeclared.length ? `, ${prereleaseDeclared.length} prerelease target(s) tracked` : '') +
+      (blockedDeclared.length ? `, ${blockedDeclared.length} blocked: ${blockedDeclared.map((e) => e.wazuhVersion).join(', ')}` : '') + '.'
   );
 }
 

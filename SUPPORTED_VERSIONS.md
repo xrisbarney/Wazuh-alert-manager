@@ -34,7 +34,7 @@ in README.md) - the plugin zip `COPY`'d into the image must match the
 | 4.14.2–4.14.4 | 2.19.4 | `wazuhAlertManager-2.19.4.zip` | `v4.14.4` |
 | 4.14.5–4.14.7 | 2.19.5 | `wazuhAlertManager-2.19.5.zip` | `v4.14.7` |
 | 4.14.8–4.14.10 | 2.19.6 | `wazuhAlertManager-2.19.6.zip` | `v4.14.10`; browser-tested on 4.14.9 (4.14.10 ships the same OSD 2.19.6) |
-| 4.14.11 | 2.19.7 | `wazuhAlertManager-2.19.7.zip` | `v4.14.11`; new OSD target added 2026-11-30 |
+| 4.14.11 | 2.19.7 | **not supported yet** | Dashboard 2.19.7 degrades bounded-string validation in `@osd/config-schema`; no artifact is built until it is fixed upstream. See [docs/wazuh-4.14.11-validation.md](./docs/wazuh-4.14.11-validation.md). |
 | 5.0.0-rc2 (**preview**) | 3.6.0 | `wazuhAlertManager-3.6.0.zip` | `v5.0.0-rc2`; built and exercised on a live rc2 stack, re-verified against 5.0 GA before 3.0.0 final |
 
 One plugin, one source tree, one plugin id, one set of `*-v2-*` stores: the

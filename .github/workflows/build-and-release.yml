@@ -55,9 +55,6 @@ jobs:
           - wazuhVersion: "4.14.10"
             osdVersion: "2.19.6"
             dashboardRef: "v4.14.10"
-          - wazuhVersion: "4.14.11"
-            osdVersion: "2.19.7"
-            dashboardRef: "v4.14.11"
           # Wazuh 5.0.0-rc2: PREVIEW target shipped with v3.0.0-rc.1 (OSD 3.6 /
           # Node 22 from that checkout's .nvmrc), where the plugin reads
           # wazuh-findings-v5-* data streams instead of wazuh-alerts-*;

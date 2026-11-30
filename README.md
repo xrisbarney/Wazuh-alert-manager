@@ -11,7 +11,7 @@ existing channels, CSV/HTML/Markdown/JSON exports and scheduled summaries,
 and optional AI-assisted analysis via OpenAI, DeepSeek, Gemini or Claude.
 
 Release artifacts are built against official Wazuh Dashboard source for
-**Wazuh 4.12.0–4.14.11**; the full browser bench runs on **Wazuh 4.14.10 / OSD
+**Wazuh 4.12.0–4.14.10**; the full browser bench runs on **Wazuh 4.14.10 / OSD
 2.19.6**. **Wazuh 5.0.0-rc2** (OSD 3.6.0) is a **preview** target: the same
 plugin reads 5.0's `wazuh-findings-v5-*` data streams instead of 4.x
 `wazuh-alerts-*`, detected automatically per build, and is re-verified when
