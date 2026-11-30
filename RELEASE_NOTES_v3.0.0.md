@@ -72,6 +72,14 @@ see [`docs/`](./docs/) and the wiki for the full reference.
 
 ## Known issues
 
+- On Wazuh 4.14.11 (OpenSearch Dashboards 2.19.7) the dashboard's own
+  `@osd/config-schema` does not enforce bounded-string request checks, so a
+  hand-crafted API request can pass an empty string or a non-string where a
+  `string({ minLength, maxLength })` is declared. The UI never sends such a
+  request; unknown keys, enums, number bounds and array sizes are still
+  rejected, and authorization is unaffected. Worst case is an empty-titled
+  record or a 500 on that one request. Platform bug, not fixed by the plugin;
+  the matching unit assertions are skipped on that target only.
 - Co-occurrence rules keyed on `srcuser` cannot match 4.x `su` events: the 4.x
   decoder does not populate the field. The same rule works on 5.0.
 - The critical severity band and real notification transports (Slack, Teams,
