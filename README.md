@@ -84,11 +84,49 @@ guide. In-repo reference lives in [`docs/`](./docs/):
 
 ## Status
 
-**v2.0.3 is the current stable release.** A **v3.0.0-rc.1** pre-release is
-available for testing: one plugin for both Wazuh 4.x and Wazuh 5.0, with
-threat-intelligence enrichment, asset context, case tasks, SLA tracking and
-notifications. It is a pre-release — `install.sh` will not pick it up unless you
-ask for it by version — and 3.0.0 final follows Wazuh 5.0 GA.
+**v2.0.3 is the current stable release**, and the install command above picks
+it. **v3.0.0-rc.1** is published as a pre-release for testing:
+
+```bash
+curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0-rc.1/install.sh   | sudo bash -s -- --version 3.0.0-rc.1
+```
+
+Take the installer from the RC release itself, as shown — the 2.0.3 installer
+does not know about OpenSearch Dashboards 3.6.0 and will refuse a Wazuh 5.0
+dashboard. A pre-release is never selected automatically, so stable installs
+stay on 2.0.3 until you ask for the RC by version.
+
+What 3.0 adds over 2.0.3:
+
+- **Wazuh 5.0 support.** One plugin, one source tree, both lines: a 4.x build
+  reads `wazuh-alerts-*`, a 5.0 build reads the `wazuh-findings-v5-*` data
+  streams, and the installer picks the right artifact. 5.0 is a **preview**
+  target while it is pre-release — built and exercised against 5.0.0-rc2, and
+  re-verified before 3.0.0 final.
+- **Threat-intelligence enrichment.** Indicators (IPs, domains, URLs, hashes,
+  users, processes, hosts) extracted from every record and aggregated per case,
+  with lookups against AbuseIPDB, MISP, a generic HTTP source, or the local CTI
+  catalog on 5.0. Verdicts are cached, stored on the alert and badged in the
+  queue; keys are encrypted and every call goes through the egress policy.
+- **Asset context and criticality.** OS, addresses, open ports, CVE and SCA
+  chips read from `wazuh-states-*` with deep links into the Wazuh apps, plus
+  criticality rules (name, glob, group or label) stamped at sync time and
+  usable as a queue badge, a filter and an automation scope.
+- **Case structure.** Tasks on a case, reusable **task lists**, a merged
+  timeline, attachments, and Markdown/HTML case reports alongside CSV export.
+- **SLA tracking.** A policy you edit in Settings rather than in source, due
+  dates on alerts and cases, breach detection and escalation.
+- **Notifications.** Delivery channels with their own outbox: retries, backoff,
+  dead letters and a manual retry from the UI.
+- **Automation rules.** Burst and co-occurrence triggers, case routing,
+  cooldown and re-arm, a preview of what a rule would do before you enable it,
+  and revisions with rollback.
+- **Reworked queues.** Alerts and cases on data grids: resize columns, show,
+  hide and reorder them, change row density, and the layout is remembered.
+
+Full notes:
+[RELEASE_NOTES_v3.0.0.md](https://github.com/xrisbarney/Wazuh-alert-manager/blob/v3.0.0-rc.1/RELEASE_NOTES_v3.0.0.md).
+3.0.0 final follows Wazuh 5.0 GA.
 
 Known limitations worth reading before you deploy are listed in
 [limitations](./docs/limitations.md).
