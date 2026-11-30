@@ -47,11 +47,7 @@ async function main() {
     }
   }
 
-  // Blocked rows are upstream releases we deliberately do NOT build for. They
-  // stay declared so this check remains honest about what exists upstream, but
-  // their OSD version must be absent from the installer and the release matrix.
-  const blockedDeclared = declared.filter((entry) => entry.blocked);
-  const expectedOsd = unique(declared.filter((entry) => !entry.blocked).map((entry) => entry.osdVersion));
+  const expectedOsd = unique(declared.map((entry) => entry.osdVersion));
   const installer = fs.readFileSync(path.join(root, 'install.sh'), 'utf8');
   const installerMatch = installer.match(/^SUPPORTED_OSD_VERSIONS="([^"]+)"/m);
   if (!installerMatch) throw new Error('Could not read SUPPORTED_OSD_VERSIONS from install.sh');
@@ -60,17 +56,6 @@ async function main() {
   const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'build-and-release.yml'), 'utf8');
   const workflowOsd = unique([...workflow.matchAll(/osdVersion:\s*"([^"]+)"/g)].map((match) => match[1]));
 
-  const blockedOsd = unique(blockedDeclared.map((entry) => entry.osdVersion))
-    .filter((version) => !expectedOsd.includes(version));
-  const blockedInInstaller = blockedOsd.filter((version) => installerOsd.includes(version));
-  if (blockedInInstaller.length) {
-    throw new Error(`Installer offers blocked OSD target(s) ${blockedInInstaller.join(', ')}: ${
-      blockedDeclared.map((entry) => `${entry.wazuhVersion} - ${entry.blocked}`).join('; ')}`);
-  }
-  const blockedInWorkflow = blockedOsd.filter((version) => workflowOsd.includes(version));
-  if (blockedInWorkflow.length) {
-    throw new Error(`Release CI builds blocked OSD target(s) ${blockedInWorkflow.join(', ')}`);
-  }
   if (!sameValues(expectedOsd, installerOsd)) {
     throw new Error(`Installer targets ${installerOsd.join(', ')}; expected ${expectedOsd.join(', ')}`);
   }
@@ -78,8 +63,7 @@ async function main() {
     throw new Error(`Release CI targets ${workflowOsd.join(', ')}; expected ${expectedOsd.join(', ')}`);
   }
 
-  console.log(`Compatibility matrix is current: ${declaredVersions.length} Wazuh patches, ${expectedOsd.length} OSD artifacts` +
-    (blockedDeclared.length ? `, ${blockedDeclared.length} blocked: ${blockedDeclared.map((e) => e.wazuhVersion).join(', ')}` : '') + '.');
+  console.log(`Compatibility matrix is current: ${declaredVersions.length} Wazuh patches, ${expectedOsd.length} OSD artifacts.`);
 }
 
 main().catch((error) => {

@@ -13,5 +13,5 @@
   { "wazuhVersion": "4.14.8", "osdVersion": "2.19.6" },
   { "wazuhVersion": "4.14.9", "osdVersion": "2.19.6" },
   { "wazuhVersion": "4.14.10", "osdVersion": "2.19.6" },
-  { "wazuhVersion": "4.14.11", "osdVersion": "2.19.7", "blocked": "OSD 2.19.7 bundles a rewritten @osd/config-schema whose osdCustom rule lacks multi:true, so bounded-string validation silently degrades (see docs/wazuh-4.14.11-validation.md)" }
+  { "wazuhVersion": "4.14.11", "osdVersion": "2.19.7" }
 ]

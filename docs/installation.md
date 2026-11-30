@@ -17,10 +17,10 @@ version.
 curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash
 
 # Pinned release (recommended)
-curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash -s -- --version 2.0.5
+curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash -s -- --version 2.0.4
 
 # Supply-chain-safe: download and verify the installer first
-curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v2.0.5/install.sh
+curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v2.0.4/install.sh
 curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v2.0.4/install.sh.sha256
 sha256sum -c install.sh.sha256
 sudo bash install.sh --version 2.0.4

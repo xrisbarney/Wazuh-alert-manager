@@ -10,7 +10,7 @@ triage actually takes.
 
 ![The alert queue, an alert with its SLA and indicators, a case opened automatically by an automation rule with its linked alerts, the automation runtime, and the threat-intelligence sources](docs/media/demo.gif)
 
-<sub>Recorded on a lab stack running the v3.0.0-rc.1 pre-release, which is where the SLA column, enrichment filter and queue data grid come from. The v2.0.5 stable release that the install command above gives you looks a little different.</sub>
+<sub>Recorded on a lab stack running the v3.0.0-rc.1 pre-release, which is where the SLA column, enrichment filter and queue data grid come from. The v2.0.4 stable release that the install command above gives you looks a little different.</sub>
 
 Wazuh tells you *that* something happened. This plugin is where your team
 decides *what was done about it* — without leaving the dashboard, and without
@@ -44,7 +44,7 @@ syncing on a timer.
 Running the dashboard in a container? Use the prebuilt image instead of the
 installer — see [deployment](./docs/deployment.md).
 
-Works with **Wazuh 4.12.0 – 4.14.10**. Each release ships one artifact per exact
+Works with **Wazuh 4.12.0 – 4.14.11**. Each release ships one artifact per exact
 OpenSearch Dashboards version and the installer picks it for you; the full
 matrix is in [SUPPORTED_VERSIONS.md](./SUPPORTED_VERSIONS.md). To pin a version,
 verify the installer before running it, or install by hand, see
@@ -86,17 +86,17 @@ guide. In-repo reference lives in [`docs/`](./docs/):
 
 ## Status
 
-**v2.0.5 is the current stable release**, and the install command above picks
+**v2.0.4 is the current stable release**, and the install command above picks
 it. **v3.0.0-rc.1** is published as a pre-release for testing:
 
 ```bash
 curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0-rc.1/install.sh   | sudo bash -s -- --version 3.0.0-rc.1
 ```
 
-Take the installer from the RC release itself, as shown — the 2.0.5 installer
+Take the installer from the RC release itself, as shown — the 2.0.4 installer
 does not know about OpenSearch Dashboards 3.6.0 and will refuse a Wazuh 5.0
 dashboard. A pre-release is never selected automatically, so stable installs
-stay on 2.0.5 until you ask for the RC by version.
+stay on 2.0.4 until you ask for the RC by version.
 
 What 3.0 adds over the 2.0 line:
 
