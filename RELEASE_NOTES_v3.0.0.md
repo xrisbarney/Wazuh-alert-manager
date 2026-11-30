@@ -21,6 +21,7 @@ targets.
 | 4.14.2–4.14.4 | 2.19.4 | `wazuhAlertManager-2.19.4.zip` | supported |
 | 4.14.5–4.14.7 | 2.19.5 | `wazuhAlertManager-2.19.5.zip` | supported |
 | 4.14.8–4.14.10 | 2.19.6 | `wazuhAlertManager-2.19.6.zip` | supported, browser bench target |
+| 4.14.11 | 2.19.7 | `wazuhAlertManager-2.19.7.zip` | supported (added after rc.1; first shipped in the next pre-release) |
 | 5.0.0-rc2 | 3.6.0 | `wazuhAlertManager-3.6.0.zip` | **PREVIEW** (see below) |
 
 The installer selects the artifact from the running dashboard's exact OSD
