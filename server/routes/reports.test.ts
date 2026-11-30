@@ -4,14 +4,6 @@ import { defineReportRoutes, reportRunFilename } from './reports';
 jest.mock('../lib/authorization', () => ({ requirePluginAdmin: jest.fn() }));
 jest.mock('../lib/identity', () => ({ trustedIdentity: jest.fn() }));
 jest.mock('../lib/report_schedules/metrics', () => ({
-
-import { TARGET_OSD_VERSION } from '../../common/build_info';
-
-// Wazuh 4.14.11 ships OpenSearch Dashboards 2.19.7, whose @osd/config-schema
-// does not enforce bounded-string checks (string({ minLength, maxLength })
-// accepts '' and non-strings). Known platform bug, tracked in the release
-// notes; these assertions still run on every other target.
-const testUnlessOsd2197 = TARGET_OSD_VERSION === '2.19.7' ? test.skip : test;
   collectReportMetrics: jest.fn(),
   collectReportSummary: jest.fn(),
 }));
@@ -110,6 +102,14 @@ function contextWith(client: any) {
 }
 
 const daily = { id: 'daily-8', name: 'Daily 08:00', cadence: 'daily', dayOfWeek: 1, hourUtc: 8, rangeDays: 1, channelIds: [], enabled: true };
+
+import { TARGET_OSD_VERSION } from '../../common/build_info';
+
+// Wazuh 4.14.11 ships OpenSearch Dashboards 2.19.7, whose @osd/config-schema
+// does not enforce bounded-string checks (string({ minLength, maxLength })
+// accepts '' and non-strings). Known platform bug, tracked in the release
+// notes; these assertions still run on every other target.
+const testUnlessOsd2197 = TARGET_OSD_VERSION === '2.19.7' ? test.skip : test;
 
 describe('report routes', () => {
   beforeEach(() => {

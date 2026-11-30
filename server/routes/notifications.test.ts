@@ -13,14 +13,6 @@ import { NOTIFICATION_REDACTED_ERROR, defineNotificationRoutes, outboxQuerySchem
 
 jest.mock('../lib/authorization', () => ({ requirePluginAdmin: jest.fn() }));
 jest.mock('../lib/notifications/transports', () => {
-
-import { TARGET_OSD_VERSION } from '../../common/build_info';
-
-// Wazuh 4.14.11 ships OpenSearch Dashboards 2.19.7, whose @osd/config-schema
-// does not enforce bounded-string checks (string({ minLength, maxLength })
-// accepts '' and non-strings). Known platform bug, tracked in the release
-// notes; these assertions still run on every other target.
-const testUnlessOsd2197 = TARGET_OSD_VERSION === '2.19.7' ? test.skip : test;
   const actual = jest.requireActual('../lib/notifications/transports');
   return { ...actual, sendWebhook: jest.fn(), sendIndexerChannel: jest.fn() };
 });
@@ -87,6 +79,14 @@ function contextWith(client: any) {
 
 const slack = { id: 'soc-slack', name: 'SOC Slack', kind: 'indexer_channel', enabled: true, events: ['case.created'], indexer_channel: { configId: 'abc123' } };
 const hook = { id: 'siem-hook', name: 'SIEM', kind: 'webhook', enabled: true, events: ['sla.breached'], webhook: { url: 'https://hooks.example.com/wam', secret: 'shh', headers: { 'X-Tenant': 'soc' } } };
+
+import { TARGET_OSD_VERSION } from '../../common/build_info';
+
+// Wazuh 4.14.11 ships OpenSearch Dashboards 2.19.7, whose @osd/config-schema
+// does not enforce bounded-string checks (string({ minLength, maxLength })
+// accepts '' and non-strings). Known platform bug, tracked in the release
+// notes; these assertions still run on every other target.
+const testUnlessOsd2197 = TARGET_OSD_VERSION === '2.19.7' ? test.skip : test;
 
 describe('notification routes', () => {
   beforeEach(() => {
