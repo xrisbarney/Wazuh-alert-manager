@@ -8,7 +8,9 @@ triage actually takes.
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.22093124.svg)](https://doi.org/10.5281/zenodo.22093124)
 [![License](https://img.shields.io/github/license/xrisbarney/Wazuh-alert-manager)](./LICENSE)
 
-![The alert queue: triage status counts, structured filters, and a work queue with severity, status, assignee and case per alert](docs/media/hero.png)
+![The alert queue, an alert with its SLA and indicators, a case opened automatically by an automation rule with its linked alerts, the automation runtime, and the threat-intelligence sources](docs/media/demo.gif)
+
+<sub>Recorded on a lab stack running the v3.0.0-rc.1 pre-release, which is where the SLA column, enrichment filter and queue data grid come from. The v2.0.3 stable release that the install command above gives you looks a little different.</sub>
 
 Wazuh tells you *that* something happened. This plugin is where your team
 decides *what was done about it* — without leaving the dashboard, and without
