@@ -66,7 +66,7 @@ fix_plugin_owner() {
 # is refused: the installer must never guess.
 # 2.19.x = Wazuh 4.12-4.14 (reads wazuh-alerts-*). 3.6.0 = Wazuh 5.0 (reads the
 # wazuh-findings-v5-* data streams); a development target until 5.0 is final.
-SUPPORTED_OSD_VERSIONS="2.19.1 2.19.2 2.19.3 2.19.4 2.19.5 2.19.6 3.6.0"
+SUPPORTED_OSD_VERSIONS="2.19.1 2.19.2 2.19.3 2.19.4 2.19.5 2.19.6 2.19.7 3.6.0"
 
 # OSD versions whose artifact only exists in a pre-release. `/releases/latest`
 # never resolves a GitHub pre-release, so the default (no --version) path would

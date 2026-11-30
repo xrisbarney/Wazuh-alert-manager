@@ -20,14 +20,6 @@ exact OpenSearch Dashboards version and the installer picks it for you.
 | 4.14.8–4.14.10 | 2.19.6 | `wazuhAlertManager-2.19.6.zip` |
 | 5.0.0-rc2 | 3.6.0 | `wazuhAlertManager-3.6.0.zip` — **preview** |
 
-**Wazuh 4.14.11 is deliberately not built.** It ships OpenSearch Dashboards
-2.19.7, whose rewritten `@osd/config-schema` silently degrades bounded-string
-validation: a field declared `string({ minLength, maxLength })` stops checking
-that the value is a string at all. Shipping an artifact for it would mean
-shipping weaker request validation than every other target, so the plugin
-refuses to install there until it is fixed upstream. Details and the
-reproduction are in [docs/wazuh-4.14.11-validation.md](./docs/wazuh-4.14.11-validation.md).
-
 **Wazuh 5.0 is a preview target** while 5.0 itself is pre-release. It was built
 and exercised against a live 5.0.0-rc2 stack: findings sync, severity labels,
 cases, automation, enrichment and notifications all work there. 5.0 keeps
