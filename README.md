@@ -42,7 +42,7 @@ syncing on a timer.
 Running the dashboard in a container? Use the prebuilt image instead of the
 installer — see [deployment](./docs/deployment.md).
 
-Works with **Wazuh 4.12.0 – 4.14.10**. Each release ships one artifact per exact
+Works with **Wazuh 4.12.0 – 4.14.11**. Each release ships one artifact per exact
 OpenSearch Dashboards version and the installer picks it for you; the full
 matrix is in [SUPPORTED_VERSIONS.md](./SUPPORTED_VERSIONS.md). To pin a version,
 verify the installer before running it, or install by hand, see

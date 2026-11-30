@@ -55,6 +55,9 @@ jobs:
           - wazuhVersion: "4.14.10"
             osdVersion: "2.19.6"
             dashboardRef: "v4.14.10"
+          - wazuhVersion: "4.14.11"
+            osdVersion: "2.19.7"
+            dashboardRef: "v4.14.11"
 
     steps:
       - name: Checkout plugin source
