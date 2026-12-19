@@ -50,7 +50,7 @@ The page is titled **Enrichment sources**. It is administrator-only: a non-admin
 
 ![Settings > Intelligence > Enrichment on a Wazuh 5.0 build: the built-in Wazuh CTI catalog (local) source and an AbuseIPDB source, each with its Test result](images/settings-enrichment.png)
 
-Before you add a source that needs an API key, set `WAZUH_ALERT_MANAGER_ENCRYPTION_KEY` (32+ characters, for example `openssl rand -base64 32`) on the wazuh-dashboard service and restart it. Keys are encrypted at rest and never returned to the browser; without the env var the page shows the danger callout **Encryption key not configured** and a save that carries a key is refused.
+Before you add a source that needs an API key, set `WAZUH_ALERT_MANAGER_ENCRYPTION_KEY` (32+ characters, for example `openssl rand -base64 32`) on the wazuh-dashboard service and restart it. Keys are encrypted at rest and never returned to the browser; without the env var the page shows the danger callout **Encryption key not configured** and a save that carries a key is refused. How to set it (systemd drop-in or container env): [[Installation#environment-variables-on-the-dashboard-service]].
 
 ### Source kinds
 

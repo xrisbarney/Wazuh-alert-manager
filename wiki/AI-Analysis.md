@@ -6,7 +6,7 @@ The plugin can generate a natural-language triage note for a record (an alert on
 
 ## Prerequisites
 
-- `WAZUH_ALERT_MANAGER_ENCRYPTION_KEY` (32+ characters) set as an environment variable on the wazuh-dashboard service, then a service restart. Without it the settings page shows **Encryption key not configured** with a copyable `openssl rand -base64 32`, and the API key cannot be saved. It is an environment variable, never a yml key.
+- `WAZUH_ALERT_MANAGER_ENCRYPTION_KEY` (32+ characters) set as an environment variable on the wazuh-dashboard service, then a service restart. Without it the settings page shows **Encryption key not configured** with a copyable `openssl rand -base64 32`, and the API key cannot be saved. It is an environment variable, never a yml key. How to set it (systemd drop-in or container env): [[Installation#environment-variables-on-the-dashboard-service]].
 - An OpenSearch Security user with `all_access` to save the settings. Any signed-in analyst can generate an analysis once a provider is configured.
 - Outbound HTTPS from the dashboard host to the provider. Nothing is stored in `opensearch_dashboards.yml`; there is no `wazuh_alert_manager.ai.*` key.
 
