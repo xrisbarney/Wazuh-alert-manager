@@ -15,10 +15,10 @@
 #        --checksum ./wazuhAlertManager-2.19.6.zip.sha256
 #
 # Recommended, supply-chain-safe form (download + verify the installer first):
-#   curl -fsSLO <base-url>/download/v3.0.0-rc.1/install.sh
-#   curl -fsSLO <base-url>/download/v3.0.0-rc.1/install.sh.sha256
+#   curl -fsSLO <base-url>/download/v3.0.0/install.sh
+#   curl -fsSLO <base-url>/download/v3.0.0/install.sh.sha256
 #   sha256sum -c install.sh.sha256
-#   sudo bash install.sh --version 3.0.0-rc.1
+#   sudo bash install.sh --version 3.0.0
 
 set -euo pipefail
 
@@ -72,7 +72,7 @@ SUPPORTED_OSD_VERSIONS="2.19.1 2.19.2 2.19.3 2.19.4 2.19.5 2.19.6 2.19.7 3.6.0"
 # never resolves a GitHub pre-release, so the default (no --version) path would
 # 404 on these - fail early with the tag to pass instead.
 PRERELEASE_ONLY_OSD_VERSIONS="3.6.0"
-PRERELEASE_TAG_HINT="3.0.0-rc.1"
+PRERELEASE_TAG_HINT="3.1.0-rc.1"
 
 # Optional signature verification (minisign). Not required, but used when both
 # the tool and a trusted public key are present.
@@ -175,7 +175,7 @@ Wazuh Alert Manager installer
 
 Install / upgrade:
   --version V          Install a pinned plugin release (e.g. 2.0.3, or the
-                       pre-release 3.0.0-rc.1). Recommended.
+                       pre-release 3.1.0-rc.1). Recommended.
   --artifact FILE      Install from a local ZIP (offline). Use with --checksum.
   --checksum FILE      SHA-256 checksum file for --artifact.
   --base-url URL       Override the release host (or WAM_RELEASE_BASE_URL).
@@ -209,7 +209,7 @@ Other actions:
                        (requires separate explicit confirmation).
 
 Without --version the latest compatible STABLE release is selected; GitHub
-pre-releases (e.g. 3.0.0-rc.1) are only installed when named with --version.
+pre-releases (e.g. 3.1.0-rc.1) are only installed when named with --version.
 EOF
   exit 1
 }
