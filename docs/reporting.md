@@ -1,5 +1,4 @@
-<!-- Moved out of README.md so the README can stay a landing page.
-     Content is unchanged except for the heading level and cross-links. -->
+<!-- Reference page for the 3.0 line, split out of the project README so the README stays a landing page. -->
 
 # Reporting, SLA metrics and attack paths
 
@@ -13,19 +12,23 @@ computes, for a selected time period (last 24h/7d/30d/90d):
 - **Mean time to resolve (MTTR)**: average of (last "closed" status-change
   timestamp - alert timestamp), across alerts closed in the period.
 - **SLA compliance**: each closed alert is checked against a target
-  resolution time based on its rule level:
+  resolution time based on its severity band. These are the **defaults**,
+  editable under **Settings > SLA**:
 
-  | Severity | Rule level | Target |
-  |---|---|---|
-  | Critical | 12+ | 1 hour |
-  | High | 7-11 | 4 hours |
-  | Medium | 4-6 | 24 hours |
-  | Low | 0-3 | 3 days |
+  | Severity | Rule level (4.x) | Assign within | Resolve within |
+  |---|---|---|---|
+  | Critical | 12+ | 15 minutes | 1 hour |
+  | High | 7-11 | 1 hour | 4 hours |
+  | Medium | 4-6 | 6 hours | 24 hours |
+  | Low | 0-3 | 18 hours | 3 days |
 
   Compliance % = alerts resolved within their tier's target / all resolved
   alerts with a tracked SLA in the period. The breakdown table shows this
   per severity tier so you can see e.g. "Critical: 8/10 within SLA" rather
-  than just one blended number.
+  than just one blended number. On Wazuh 5.0 the severity label maps onto
+  the same bands (`informational` counts as Low). Alerts and cases also
+  carry due timestamps, and a background scanner stamps breaches and applies
+  the policy's escalation rules — see `wiki/Reporting.md`.
 
 Both MTTA and MTTR are derived from each alert's own `history` array (the
 same audit trail the flyout shows you), not a separate metrics pipeline -
@@ -60,7 +63,7 @@ collection, no extra index:
    - this is the actual sequence of what the system saw happen, as
    opposed to the phase grouping's conceptual ordering.
 
-This first pass deliberately does *not* attempt path-finding (see below)
+This first pass deliberately does *not* attempt path-finding (see [the roadmap](./limitations.md))
 - it's descriptive, not predictive: it shows you what's in the case, not
 what path an attacker most likely took between two points you didn't
 already link together.

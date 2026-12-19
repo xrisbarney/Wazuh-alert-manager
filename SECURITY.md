@@ -19,7 +19,13 @@ the affected versions. Credit is given unless you ask otherwise.
 
 ### What it reads
 
-- `wazuh-alerts-*` — **read-only**, on a timer, to build its own projection.
+- The native alert source — **read-only**, on a timer, to build its own
+  projection: `wazuh-alerts-*` on Wazuh 4.x, the `wazuh-findings-v5-*` data
+  streams on Wazuh 5.0 (a build reads only the family its target line allows).
+- `wazuh-states-*` for asset context and, on 5.0, `wazuh-threatintel-enrichments*`
+  for the local CTI source, through `server/lib/native_read.ts`, which refuses
+  writes and treats a 403 or 404 as "no access" / "not available". The role
+  grants come from `install.sh`.
 - The OpenSearch Security plugin's `/account` and internal-users APIs, to
   attribute actions to the logged-in user and populate the assignee picker.
   Both are best-effort: on a cluster without them the plugin degrades to a
@@ -42,9 +48,10 @@ your alert data exactly as it was.
 update check and no license call. A default install makes zero outbound
 connections.
 
-The only egress path in this release is AI analysis, which is off until you
-save a provider key. When enabled, the plugin calls exactly one host for the
-provider you chose:
+Three things can make the plugin call out, each off until you configure it:
+
+1. **AI analysis** — off until you save a provider key. When enabled, the
+   plugin calls exactly one host for the provider you chose:
 
 | Provider | Host |
 |---|---|
@@ -64,14 +71,33 @@ location, and a log excerpt truncated to 1500 characters) and nothing else. A
 case projection caps at 50 linked alerts and truncates descriptions at 3000
 characters. External code cannot fabricate the brand without an `as any` cast.
 
-To disable AI entirely: leave the provider key unset (the default), or remove
-it in **AI Settings**. With no key stored, no AI route can reach a provider.
-To guarantee it at the network layer, block egress from the dashboard host —
-nothing else in the plugin needs outbound access.
+2. **Enrichment lookups** — the sources you add in **Settings > Enrichment**:
+   AbuseIPDB, MISP (your own instance) or a generic HTTP source, each at the
+   base URL you enter. Lookups are on demand, cached, and never performed by
+   automation rules (rules read only what is already stored). The 5.0
+   `wazuh_cti_local` source reads the local indexer and makes no outbound call.
+3. **Notifications** — the channels you bind in **Settings > Notifications**:
+   the indexer's own Notifications channels (delivered through an inline
+   Alerting execute, so the indexer makes the call), or a direct HMAC-signed
+   webhook at the receiver URL you enter.
+
+Every outbound call from the plugin goes through one policy
+(`server/lib/egress/url_policy.ts` and `server/lib/egress/http.ts`): HTTPS
+only, no credentials in the URL, no loopback, link-local or private hosts, no
+`.local` / `.internal` / `.home.arpa` names, no redirects, a response-size cap
+and an abort timeout that covers DNS. The one escape hatch is the
+`WAZUH_ALERT_MANAGER_EGRESS_ALLOWED_HOSTS` environment variable — an explicit
+hostname allowlist for a private receiver or lab source, never a yml setting.
+
+To keep the plugin fully offline: configure none of the three. With no AI key,
+no enrichment source and no channel stored, no route can reach outside the
+cluster. To guarantee it at the network layer, block egress from the dashboard
+host — nothing else in the plugin needs outbound access.
 
 ### Secrets at rest
 
-The AI provider key is encrypted with AES-256-GCM (`server/lib/crypto.ts`)
+Every stored secret — the AI provider key, enrichment API keys and direct
+webhook HMAC secrets — is encrypted with AES-256-GCM (`server/lib/crypto.ts`)
 using a key you supply in the `WAZUH_ALERT_MANAGER_ENCRYPTION_KEY` environment
 variable. The key is never returned to the browser: the settings API answers only
 `configured: true|false`, never the value itself (`server/routes/ai.ts`). It is stored in the plugin's own OpenSearch index rather than a
@@ -121,9 +147,11 @@ You do not have to read the whole codebase to check the claims that matter:
    `grep -rn "assertManagedWriteTarget" server/`.
 2. **Native indices are only read.** `grep -rn "wazuh-alerts" server/ --include='*.ts' | grep -v test`
    — every hit should be a search or a constant, never an index/update/delete.
-3. **Nothing phones home.** `grep -rn "fetch(\|https://" server/ --include='*.ts' | grep -v test`
-   — the only outbound calls are the four AI provider hosts in
-   `server/lib/ai_providers.ts`.
+3. **Nothing phones home.** `grep -rln "boundedFetch\|fetch(" server/ --include='*.ts' | grep -v test`
+   — the outbound call sites are `ai_providers.ts`, `enrichment/provider.ts`,
+   `notifications/transports.ts` and the egress layer itself; each resolves
+   its URL through `egress/url_policy.ts`, and the only hard-coded hosts are
+   the four AI providers.
 4. **Only the projection can be sent.** Open `server/lib/egress/projection.ts`
    and check the field list; then confirm `generateAiAnalysis` takes only the
    branded type.

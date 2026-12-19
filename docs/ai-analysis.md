@@ -1,5 +1,4 @@
-<!-- Moved out of README.md so the README can stay a landing page.
-     Content is unchanged except for the heading level and cross-links. -->
+<!-- Reference page for the 3.0 line, split out of the project README so the README stays a landing page. -->
 
 # AI analysis integration
 

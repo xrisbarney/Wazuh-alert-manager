@@ -1,5 +1,4 @@
-<!-- Moved out of README.md so the README can stay a landing page.
-     Content is unchanged except for the heading level and cross-links. -->
+<!-- Reference page for the 3.0 line, split out of the project README so the README stays a landing page. -->
 
 # Building from source and CI
 
@@ -40,20 +39,20 @@ SSO groups, and LDAP/AD groups inherit access are documented in the
 
 ---
 
-
 # CI: automated builds and releases
 
 `.github/workflows/build-and-release.yml` builds this plugin against the
 *real* wazuh-dashboard source tree for all six OSD versions used by supported
-Wazuh patches (2.19.1 through 2.19.6) - the same process documented
+Wazuh patches (2.19.1 through 2.19.6) plus Wazuh 5.0.0 /
+OSD 3.6.0 entry - the same process documented
 under **Building from source**, not just a relabeled manifest. Building
 this way is the point: it catches real API incompatibilities between OSD
 releases, not just a version-string mismatch.
 
 - **Manual run**: use the "Run workflow" button on the Actions tab for a
-  one-off build of all six versions (e.g. to sanity-check a branch)
+  one-off build of every matrix entry (e.g. to sanity-check a branch)
   without cutting a release. Zips land as downloadable workflow artifacts.
-- **Release**: push a tag matching `v*` to build all six versions and
+- **Release**: push a tag matching `v*` to build every matrix entry and
   attach the zips to a GitHub Release automatically.
 
 The workflow bakes in every gotcha this session hit doing the same build

@@ -1,7 +1,8 @@
-<!-- Moved out of README.md so the README can stay a landing page.
-     Content is unchanged except for the heading level and cross-links. -->
+<!-- Reference page for the 3.0 line, split out of the project README so the README stays a landing page. -->
 
-# Coming soon
+# Roadmap and known limitations
+
+## Coming soon
 
 Roughly in priority order:
 
@@ -17,24 +18,25 @@ Roughly in priority order:
   Marching, Heat Method) are specific to continuous mesh surfaces and
   don't transfer to a discrete alert graph - only the classical
   graph-search family does.
-- **"Suggest related alerts."** A lighter-weight cousin of the above: given
-  an open alert, suggest other open/unlinked alerts sharing a host, user,
-  or technique within a recent window, as one-click candidates for the
-  existing "Related Alerts" linking feature - no new search algorithm
-  needed, just a scoped query against data that already exists.
-- **Configurable SLA policy.** The severity -> resolution-time targets in
-  `server/routes/reports.ts` are currently a source-level constant; making
-  them editable from AI Settings-style UI (with sane defaults) is on the
-  list once there's a real need for per-deployment targets.
-- **Saved/scheduled reports.** Exporting or emailing the Reports tab's
-  metrics on a schedule, rather than only viewing them live.
+- **Identity context.** An enrichment source kind asked only for `user`
+  indicators, answering an allowlisted projection (display name, title,
+  department, manager, account enabled, last sign-in, groups, risk level)
+  through the existing cache, secrets and egress policy; Microsoft Entra ID
+  and Okta over https, anything else through the generic HTTP source.
+- **Disposition-driven detection tuning.** Feeding the false-positive rate per
+  rule back into a silencing or tuning workflow. Today the plugin reports the
+  rate but never silences a detection itself.
 
-None of these are started - this section exists so the project's
+"Suggest related alerts" and scheduled/exported reports, which this section
+used to list, are shipped: see the alert flyout's **Related alerts** section and
+**Settings > Reports** / the Reporting **Export** menu.
+
+None of the items above are started - this section exists so the project's
 direction is visible in the repo itself.
 
 ---
 
-# Known limitations
+## Known limitations
 
 - The sync job's per-cycle batch is capped (`sync.batchSize`, default
   10000). If a single window has more new alerts than that, the excess is
@@ -62,6 +64,22 @@ direction is visible in the repo itself.
   fields are materialized by a resumable background backfill; until that finishes
   the report shows an explicit "backfill pending" notice instead of a silent
   sample. See `wiki/Reporting.md`.
-- The SLA policy (severity level -> resolution time target) is defined in
-  `server/lib/reporting_fields.ts` - if you need different thresholds, that's
-  currently a source edit + rebuild, not a UI setting.
+- The SLA policy (per-band assign and resolve targets, plus escalation rules)
+  is edited under **Settings > SLA** and stored in the plugin's meta index;
+  `server/lib/sla/policy.ts` only holds the defaults. A changed target applies
+  to records closed from then on; existing due dates are recomputed by a
+  throttled background backfill that the save schedules, and each dashboard
+  replica picks a change up within 60 seconds.
+- Scheduled summaries render in **UTC only** (no DST handling) and a missed
+  slot is rendered once at the next tick rather than back-filled.
+- An automation rule that matched but acted on nothing still shows
+  "Last fired: Never": the per-rule execution companion is written only for
+  the rules that applied an action in the batch.
+- Entity-group edits to an automation rule still need the rule disabled (the
+  server answers 409); other edits save as a new revision while it is enabled.
+- On Wazuh 5.0, findings carry a severity label, not a number. The 4.x
+  source floor `sync.minRuleLevel` is ignored there; use
+  `sync.minSeverityLabel` instead. Numeric thresholds elsewhere (rule
+  minimum level, level filters, SLA tiers) apply to 5.0 records through
+  severity bands (0-3 low, 4-6 medium, 7-11 high, 12+ critical). Wazuh 5.0
+  itself is prerelease; the 5.0 target is re-verified when 5.0 is final.
