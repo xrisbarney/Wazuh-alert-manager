@@ -1,5 +1,8 @@
 # Wazuh Alert Manager
 
+> **Using the 2.0 line?** This wiki documents the 3.0 release. The 2.0 line (last release 2.0.4, the version cited in the published evaluation) keeps its own documentation on the [`2.0` branch](https://github.com/xrisbarney/Wazuh-alert-manager/tree/2.0) and at the [`v2.0.4` tag](https://github.com/xrisbarney/Wazuh-alert-manager/tree/v2.0.4); its notes are at [[Release Notes 2.0|Release-Notes-2.0]].
+
+
 **Wazuh Alert Manager** is an (unofficial) OpenSearch Dashboards plugin that turns Wazuh alerts into a working SOC workbench: triage alerts with a real lifecycle, group them into investigative cases, automate the routine handling, and report on what your team is doing.
 
 This wiki documents the **3.0 line** (current release **v3.0.0**, one plugin

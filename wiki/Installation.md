@@ -1,5 +1,8 @@
 # Installation
 
+> **Using the 2.0 line?** This wiki documents the 3.0 release. The 2.0 line (last release 2.0.4, the version cited in the published evaluation) keeps its own documentation on the [`2.0` branch](https://github.com/xrisbarney/Wazuh-alert-manager/tree/2.0) and at the [`v2.0.4` tag](https://github.com/xrisbarney/Wazuh-alert-manager/tree/v2.0.4); its notes are at [[Release Notes 2.0|Release-Notes-2.0]].
+
+
 Wazuh Alert Manager is an OpenSearch Dashboards plugin that installs into the
 Wazuh Dashboard. It is a **single zip** per supported dashboard version, and a
 **one-line installer** handles detection, integrity verification, backup, and
