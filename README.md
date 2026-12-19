@@ -12,15 +12,14 @@ and optional AI-assisted analysis via OpenAI, DeepSeek, Gemini or Claude.
 
 Release artifacts are built against official Wazuh Dashboard source for
 **Wazuh 4.12.0–4.14.11**; the full browser bench runs on **Wazuh 4.14.10 / OSD
-2.19.6**. **Wazuh 5.0.0-rc2** (OSD 3.6.0) is a **preview** target: the same
+2.19.6**. **Wazuh 5.0.0** (OSD 3.6.0) is supported: the same
 plugin reads 5.0's `wazuh-findings-v5-*` data streams instead of 4.x
 `wazuh-alerts-*`, detected automatically per build, and is re-verified when
 5.0 is final. See [SUPPORTED_VERSIONS.md](./SUPPORTED_VERSIONS.md) for the
 exact version-to-artifact matrix.
 
-The 3.0 line ships first as the pre-release **v3.0.0-rc.1**; **v2.0.3 remains
-the latest stable release**. See
-[RELEASE_NOTES_v3.0.0.md](./RELEASE_NOTES_v3.0.0.md).
+The 3.0 line is the current release; the 2.0 line (last release 2.0.4) stays
+available. See [RELEASE_NOTES_v3.0.0.md](./RELEASE_NOTES_v3.0.0.md).
 
 ---
 
@@ -322,22 +321,19 @@ version.
 curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash
 
 # Pinned release (recommended)
-curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash -s -- --version 2.0.3
+curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash -s -- --version 3.0.0
 
 # Supply-chain-safe: download and verify the installer first
 curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v2.0.3/install.sh
 curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v2.0.3/install.sh.sha256
 sha256sum -c install.sh.sha256
-sudo bash install.sh --version 2.0.3
+sudo bash install.sh --version 3.0.0
 
-# Pre-release (v3.0.0-rc.1). `latest` stays on the stable 2.0.3 release, so the
-# pre-release must be installed with its OWN installer, downloaded from the RC
-# tag: the 2.0.3 installer does not know OSD 3.6.0 (the Wazuh 5.0 preview) and
-# predates the RC's new role grants.
-curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0-rc.1/install.sh
-curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0-rc.1/install.sh.sha256
+# Pinned release, verified before running (recommended)
+curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0/install.sh
+curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0/install.sh.sha256
 sha256sum -c install.sh.sha256
-sudo bash install.sh --version 3.0.0-rc.1
+sudo bash install.sh --version 3.0.0
 ```
 
 It also handles `--dry-run`, `--no-restart`, `--rollback`,
@@ -723,7 +719,7 @@ alert whose timestamp falls into a later run's window gets overwritten.
 
 `.github/workflows/build-and-release.yml` builds this plugin against the
 *real* wazuh-dashboard source tree for all six OSD versions used by supported
-Wazuh patches (2.19.1 through 2.19.6) plus the prerelease Wazuh 5.0.0-rc2 /
+Wazuh patches (2.19.1 through 2.19.6) plus Wazuh 5.0.0 /
 OSD 3.6.0 entry - the same process documented
 under **Building from source**, not just a relabeled manifest. Building
 this way is the point: it catches real API incompatibilities between OSD

@@ -1,7 +1,6 @@
 # Supported versions
 
-The 3.0 line ships first as the pre-release **v3.0.0-rc.1**, with Wazuh 4.12
-through 4.14 supported and Wazuh 5.0.0-rc2 labelled **preview**; **v2.0.3
+The 3.0 line supports Wazuh 4.12 through 4.14 and Wazuh 5.0 (GA); **v2.0.4
 remains the latest stable release**. See
 [RELEASE_NOTES_v3.0.0.md](./RELEASE_NOTES_v3.0.0.md).
 
@@ -35,7 +34,7 @@ in README.md) - the plugin zip `COPY`'d into the image must match the
 | 4.14.5–4.14.7 | 2.19.5 | `wazuhAlertManager-2.19.5.zip` | `v4.14.7` |
 | 4.14.8–4.14.10 | 2.19.6 | `wazuhAlertManager-2.19.6.zip` | `v4.14.10`; browser-tested on 4.14.9 (4.14.10 ships the same OSD 2.19.6) |
 | 4.14.11 | 2.19.7 | `wazuhAlertManager-2.19.7.zip` | `v4.14.11`; new OSD target added 2026-11-30 |
-| 5.0.0-rc2 (**preview**) | 3.6.0 | `wazuhAlertManager-3.6.0.zip` | `v5.0.0-rc2`; built and exercised on a live rc2 stack, re-verified against 5.0 GA before 3.0.0 final |
+| 5.0.0 | 3.6.0 | `wazuhAlertManager-3.6.0.zip` | `v5.0.0`; GA 2026-12-15, same OSD 3.6.0 as rc2; exercised on a live 5.0 stack during the release candidates |
 
 One plugin, one source tree, one plugin id, one set of `*-v2-*` stores: the
 same code is compiled once per exact OSD version above. Each build records

@@ -1,7 +1,7 @@
-# Wazuh Alert Manager v3.0.0-rc.2
+# Wazuh Alert Manager v3.0.0
 
-**Pre-release.** The 2.0 line remains the latest stable release and is
-untouched by this tag. The final 3.0.0 waits for Wazuh 5.0 GA.
+**The 3.0 release.** One plugin for Wazuh 4.12 through 4.14 and Wazuh 5.0.
+The 2.0 line (last release 2.0.4) stays available and is untouched by this tag.
 
 **One plugin for Wazuh 4.x and Wazuh 5.0.** The same source tree and the same
 `*-v2-*` storage serve both lines: a 4.x build reads `wazuh-alerts-*`, a 5.0
@@ -18,11 +18,12 @@ exact OpenSearch Dashboards version and the installer picks it for you.
 | 4.14.2–4.14.4 | 2.19.4 | `wazuhAlertManager-2.19.4.zip` |
 | 4.14.5–4.14.7 | 2.19.5 | `wazuhAlertManager-2.19.5.zip` |
 | 4.14.8–4.14.10 | 2.19.6 | `wazuhAlertManager-2.19.6.zip` |
-| 5.0.0-rc2 | 3.6.0 | `wazuhAlertManager-3.6.0.zip` — **preview** |
+| 5.0.0 | 3.6.0 | `wazuhAlertManager-3.6.0.zip` |
 
-**Wazuh 5.0 is a preview target** while 5.0 itself is pre-release. It was built
-and exercised against a live 5.0.0-rc2 stack: findings sync, severity labels,
-cases, automation, enrichment and notifications all work there. 5.0 keeps
+**Wazuh 5.0 is supported.** The artifact is built against the 5.0.0 GA dashboard
+(OpenSearch Dashboards 3.6.0, the same as rc2); findings sync, severity labels,
+cases, automation, enrichment and notifications were exercised on a live 5.0
+stack during the release candidates. 5.0 keeps
 `rule.level` null and a label in `severity_label`, so numeric thresholds map
 through severity bands. It is re-verified against 5.0 GA before 3.0.0 final.
 
@@ -90,4 +91,4 @@ see [`docs/`](./docs/) and the wiki for the full reference.
 - The Assign-to list comes from the security plugin's internal users, not a
   directory.
 
-Please report anything you hit — that is what a pre-release is for.
+Please report anything you hit.

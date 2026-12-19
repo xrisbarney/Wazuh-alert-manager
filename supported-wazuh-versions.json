@@ -14,5 +14,5 @@
   { "wazuhVersion": "4.14.9", "osdVersion": "2.19.6" },
   { "wazuhVersion": "4.14.10", "osdVersion": "2.19.6" },
   { "wazuhVersion": "4.14.11", "osdVersion": "2.19.7" },
-  { "wazuhVersion": "5.0.0-rc2", "osdVersion": "3.6.0", "prerelease": true }
+  { "wazuhVersion": "5.0.0", "osdVersion": "3.6.0" }
 ]

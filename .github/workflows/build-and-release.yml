@@ -58,14 +58,11 @@ jobs:
           - wazuhVersion: "4.14.11"
             osdVersion: "2.19.7"
             dashboardRef: "v4.14.11"
-          # Wazuh 5.0.0-rc2: PREVIEW target shipped with v3.0.0-rc.1 (OSD 3.6 /
-          # Node 22 from that checkout's .nvmrc), where the plugin reads
-          # wazuh-findings-v5-* data streams instead of wazuh-alerts-*;
-          # re-verified against 5.0 GA before 3.0.0 final.
-          # See supported-wazuh-versions.json ("prerelease").
-          - wazuhVersion: "5.0.0-rc2"
+                    # Wazuh 5.0.0 (GA 2026-12-15): OSD 3.6 / Node 22 from that checkout's .nvmrc;
+          # the plugin reads wazuh-findings-v5-* data streams here instead of wazuh-alerts-*.
+          - wazuhVersion: "5.0.0"
             osdVersion: "3.6.0"
-            dashboardRef: "v5.0.0-rc2"
+            dashboardRef: "v5.0.0"
 
     steps:
       - name: Checkout plugin source
