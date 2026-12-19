@@ -11,6 +11,15 @@ Only that header line follows the build's terminology. Inside the page, in the a
 
 Everything on this page is read-only and runs as the signed-in user, so a report or export never shows more than the queues would.
 
+## Before you start
+
+| Need | Why | Where |
+|------|-----|-------|
+| Any signed-in user | The Reporting app and the **Export** menu are read-only. Scheduled summaries are managed by plugin administrators (`all_access`). | [[Installation#role-grants]] |
+| Notification channels | A scheduled summary is delivered through a channel id from **Settings > Workflow > Notifications**. | [[Notifications]] |
+| `wazuh_alert_manager.reports.scheduler.*` and `notifications.dashboardUrl` in `opensearch_dashboards.yml` (optional) | Turn the scheduler off or change its tick; set the dashboard URL so links in delivered summaries resolve. | [[Architecture#configuration-keys-opensearch_dashboardsyml]] |
+| SLA targets (optional) | The SLA tiles and the breach figures are empty until targets are set. | [[SLA]] |
+
 ## Picking a cohort
 
 1. Open **Reporting** from the left navigation (breadcrumb *Wazuh alert manager > Reporting*).

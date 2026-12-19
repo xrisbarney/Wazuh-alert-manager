@@ -10,6 +10,15 @@ Wazuh Alert Manager 3.0 tracks how long an alert (Wazuh 4.x) or finding (Wazuh 5
 | SLA compliance, breakdown by severity, enforcement figures | **Reporting** app | every signed-in user, see [[Reporting#sla-targets]] |
 | One-time due-date backfill after an upgrade | `POST /api/wazuh_alert_manager/sla/backfill` | plugin administrator |
 
+## Before you start
+
+| Need | Why | Where |
+|------|-----|-------|
+| Plugin administrator (`all_access`) | Edits the targets and the escalation rules; everyone else reads. | [[Installation#role-grants]] |
+| Notification channels (optional) | An escalation rule can notify by **Channel ids**; the ids come from **Settings > Workflow > Notifications**. | [[Notifications]] |
+| `wazuh_alert_manager.sla.escalation.*` in `opensearch_dashboards.yml` (optional) | Turns the scanner off, changes its tick, or the grace period before a breach notification. Defaults need no change. | [[Architecture#configuration-keys-opensearch_dashboardsyml]] |
+| Automation rules (optional) | A rule can assign, move or case a record as soon as it is ingested, which is what the assign target measures. | [[Automation Rules|Automation-Rules]] |
+
 ## Severity bands
 
 The policy has exactly four bands: **Critical**, **High**, **Medium** and **Low**. A record is placed in a band by the one band model every numeric threshold in the plugin uses (`common/severity.ts`).
