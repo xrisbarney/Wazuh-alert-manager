@@ -10,15 +10,17 @@ These Markdown files are the source for the project's GitHub **Wiki**. They are 
 | `Installation.md` | Install / upgrade, incl. Docker & Kubernetes |
 | `User-Guide.md` | Alerts, Cases, Settings |
 | `Automation-Rules.md` | The rule engine |
-| `Reporting.md` | Metrics & analyst breakdowns |
+| `Reporting.md` | Metrics, exports and scheduled summaries |
+| `Notifications.md` | Delivery channels, events, outbox and webhook signing |
 | `AI-Analysis.md` | Optional LLM analysis |
 | `Security-Model.md` | Identity, egress, isolation |
 | `Architecture.md` | Sync job & indices |
 | `Lifecycle-Retention-and-RBAC.md` | Rollover, retention, retirement, restore, purge, and Wazuh RBAC |
 | `Case-Evidence-and-Case-Lifecycle.md` | Rollable cases, bounded evidence relationships, archive lookup, holds, and migration |
-| `Release-Notes-2.0.md` | Version 2.0 highlights, compatibility, upgrade behavior, and validation scope |
-| `images/` | Browser screenshots captured from the installed release candidate |
-| `Roadmap.md` | Planned work and superseded design notes |
+| `Release-Notes-3.0.md` | Version 3.0.0: one plugin for Wazuh 4.12-4.14 and Wazuh 5.0, support matrix, upgrade behavior, and known issues |
+| `Release-Notes-2.0.md` | Version 2.0.3 highlights, compatibility, upgrade behavior, and validation evidence (historical; the 2.0 line ended at 2.0.4) |
+| `images/` | Browser screenshots captured from an installed release |
+| `Roadmap.md` | Version 2.0.3 shipped scope and its limitations (historical record, not a future roadmap) |
 | `Troubleshooting.md` | Common issues |
 | `FAQ.md` | Quick answers |
 | `_Sidebar.md` / `_Footer.md` | Wiki chrome |

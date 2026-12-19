@@ -6,14 +6,17 @@
 - [[User Guide]]
   - [Alerts](User-Guide#alerts)
   - [Cases](User-Guide#cases)
+  - [Settings](User-Guide#settings)
 - [[Automation Rules]]
 - [[Lifecycle, Retention and RBAC|Lifecycle-Retention-and-RBAC]]
 - [[Case Evidence and Case Lifecycle|Case-Evidence-and-Case-Lifecycle]]
 - [[Reporting]]
+- [[Notifications]]
 - [[AI Analysis]]
 - [[Security Model]]
 - [[Architecture]]
-- [[Version 2.0.3 scope|Roadmap]]
+- [[Version 2.0.3 scope (historical)|Roadmap]]
 - [[Troubleshooting]]
 - [[FAQ]]
-- [[Release Notes 2.0.3|Release-Notes-2.0]]
+- [[Release Notes 3.0|Release-Notes-3.0]]
+- [[Release Notes 2.0.3 (historical)|Release-Notes-2.0]]
