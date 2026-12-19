@@ -324,8 +324,8 @@ curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/dow
 curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash -s -- --version 3.0.0
 
 # Supply-chain-safe: download and verify the installer first
-curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v2.0.3/install.sh
-curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v2.0.3/install.sh.sha256
+curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0/install.sh
+curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0/install.sh.sha256
 sha256sum -c install.sh.sha256
 sudo bash install.sh --version 3.0.0
 
@@ -633,7 +633,7 @@ user, volumes and environment variables). Tags are the Wazuh version, plus a
 
 ```bash
 docker pull ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:4.14.10
-docker pull ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:4.14.10-wam2.0.3
+docker pull ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:4.14.10-wam3.0.0
 ```
 
 Swap it in for `wazuh/wazuh-dashboard:4.14.10` in your compose file or
@@ -645,7 +645,7 @@ Dockerfile builds any supported pair locally:
 ```bash
 docker build -f docker/Dockerfile \
   --build-arg WAZUH_VERSION=4.14.10 --build-arg OSD_VERSION=2.19.6 \
-  --build-arg PLUGIN_VERSION=2.0.3 -t wazuh-dashboard-alert-manager:4.14.10 .
+  --build-arg PLUGIN_VERSION=3.0.0 -t wazuh-dashboard-alert-manager:4.14.10 .
 ```
 
 Or build a custom image yourself:

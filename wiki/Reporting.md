@@ -20,7 +20,7 @@ The **Reporting** app (second entry in the nav group) summarises alert and case 
 - **Timing and SLA come from bounded write-time fields** materialized when an alert is assigned or closed (`reporting.*` on the alert projection). Alert and case totals, timing, status, and severity are exact OpenSearch aggregations; per-analyst buckets use complete composite pagination instead of a top-N or document sample. A resumable background backfill materializes alert timing fields for records that predate the release; until it completes, the Overview shows a "backfill pending" notice rather than a silent sample.
 - Reports query live, unarchived alert and case aliases. Archived alerts and cases are excluded. Restoring alerts can therefore change totals and timing or SLA results for historical time ranges.
 - Timing depends on live activity history. If activity has been retired or the write-time fields are pending backfill, timing and SLA results can be incomplete and the UI marks it explicitly.
-- Reports are current operational views, not immutable compliance records. When a fixed audit record is required, use the **Export** menu in the Reporting header (HTML, Markdown, CSV, JSON, or Print / Save as PDF; served by `GET /reports/export` over exactly the cohort the page shows) to preserve a snapshot — see the [[User-Guide#export|User Guide » Export]] paragraph.
+- Reports are current operational views, not immutable compliance records. When a fixed audit record is required, use the **Export** menu in the Reporting header (HTML, Markdown, CSV, JSON, or Print / Save as PDF; served by `GET /reports/export` over exactly the cohort the page shows) to preserve a snapshot — see the [[User Guide » Export|User-Guide#export]] paragraph.
 
 ## SLA targets
 

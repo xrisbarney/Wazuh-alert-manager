@@ -43,7 +43,7 @@ Wazuh documentation: [Active Directory and LDAP integration](https://documentati
 
 ### What each setting means
 
-| Setting | Meaning | v2.0.3 default | Minimum |
+| Setting | Meaning | Default | Minimum |
 |---|---|---:|---:|
 | Automatic rollover | Approximately every five minutes, checks all four plugin-owned rollover families and rolls a writer when either configured limit is reached. It does not retire or delete the old generation. | Enabled | — |
 | Maximum generation age | Maximum age of the current write generation before rollover. Examples: `12h`, `7d`, `30d`. | `7d` | Positive duration |

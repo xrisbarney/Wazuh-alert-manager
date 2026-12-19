@@ -46,18 +46,26 @@ dashboard refuses to load it:
 | 4.14.2–4.14.4 | 2.19.4 | `wazuhAlertManager-2.19.4.zip` |
 | 4.14.5–4.14.7 | 2.19.5 | `wazuhAlertManager-2.19.5.zip` |
 | 4.14.8–4.14.10 | 2.19.6 | `wazuhAlertManager-2.19.6.zip` |
-| 5.0.0-rc2 (**preview**) | 3.6.0 | `wazuhAlertManager-3.6.0.zip` |
+| 4.14.11 | 2.19.7 | `wazuhAlertManager-2.19.7.zip` (see known issue below) |
+| 5.0.0 | 3.6.0 | `wazuhAlertManager-3.6.0.zip` |
 
 The same plugin serves both Wazuh lines. A build for Wazuh 4.x reads
 `wazuh-alerts-*`; a build for Wazuh 5.0 reads the `wazuh-findings-v5-*` data
 streams. The installer picks the artifact from the running dashboard's exact
 OpenSearch Dashboards version, so there is nothing to choose by hand. Wazuh
-5.0.0-rc2 is a **preview** target while 5.0 is prerelease and is re-verified
-against 5.0 GA; see [[Architecture#one-plugin-for-wazuh-4x-and-50]].
+5.0.0 is supported: its dashboard is OpenSearch Dashboards 3.6.0, the same as
+5.0.0-rc2; see [[Architecture#one-plugin-for-wazuh-4x-and-50]].
 
-The 3.0 line ships first as the pre-release **v3.0.0-rc.1**; **v2.0.3 remains
-the latest stable release**. Pin the version you want with
-`--version <version>`.
+3.0.0 is the current release; the 2.0 line (last release 2.0.4) stays
+available. Pin the version you want with `--version <version>`.
+
+**Known issue on Wazuh 4.14.11 (OpenSearch Dashboards 2.19.7).** The
+dashboard's own `@osd/config-schema` does not enforce bounded-string request
+checks, so a hand-crafted API request can pass an empty string or a non-string
+where a `string({ minLength, maxLength })` is declared. The UI never sends such
+a request; unknown keys, enums, number bounds and array sizes are still
+rejected, and authorization is unaffected. Worst case is an empty-titled record
+or a 500 on that one request. Platform bug, not fixed by the plugin.
 
 ### Wazuh 5.0 specifics
 
@@ -84,7 +92,7 @@ Two platform differences on Wazuh 5.0 are handled for you:
 The installer reads the dashboard's own `package.json` (`version`) to select the
 artifact and refuses any version not in this table — it never guesses. Wazuh
 patch releases do not all use the same dashboard version, which is why 4.14 has
-four rows. Check this table again after upgrading Wazuh.
+five rows. Check this table again after upgrading Wazuh.
 
 ## One-line installer
 
@@ -93,7 +101,7 @@ four rows. Check this table again after upgrading Wazuh.
 curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash
 
 # Pinned release (recommended)
-curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash -s -- --version 2.0.3
+curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash -s -- --version 3.0.0
 
 # Local / offline artifact
 sudo ./install.sh --artifact ./wazuhAlertManager-2.19.6.zip \
@@ -104,24 +112,10 @@ For stronger supply-chain safety, download and verify the installer before
 running it:
 
 ```bash
-curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v2.0.3/install.sh
-curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v2.0.3/install.sh.sha256
+curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0/install.sh
+curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0/install.sh.sha256
 sha256sum -c install.sh.sha256
-sudo bash install.sh --version 2.0.3
-```
-
-### Pre-release (v3.0.0-rc.1)
-
-`/releases/latest` stays on the stable 2.0.3 release, so the pre-release must be
-installed with its own installer, downloaded from the RC tag — the 2.0.3
-installer does not know OpenSearch Dashboards 3.6.0 (the Wazuh 5.0 preview
-artifact) and predates the RC's new role grants:
-
-```bash
-curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0-rc.1/install.sh
-curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0-rc.1/install.sh.sha256
-sha256sum -c install.sh.sha256
-sudo bash install.sh --version 3.0.0-rc.1
+sudo bash install.sh --version 3.0.0
 ```
 
 The default release host is GitHub Releases (override with `--base-url` or the
@@ -141,7 +135,7 @@ and environment variables.
 
 ```bash
 docker pull ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:4.14.10          # tracks the latest plugin release
-docker pull ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:4.14.10-wam2.0.3  # pinned to this plugin release
+docker pull ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:4.14.10-wam3.0.0  # pinned to this plugin release
 ```
 
 One tag exists per Wazuh release in the table above, so pick the tag that
@@ -151,10 +145,11 @@ the image field in your Helm values, or the container image in a `Deployment`
 manifest) and keep every volume, certificate mount and environment variable as
 it is. Images are published for `linux/amd64` and `linux/arm64`.
 
-- **Encryption key as an env var, only if you use AI analysis.** Set
-  `WAZUH_ALERT_MANAGER_ENCRYPTION_KEY` as a container environment variable or
-  through a Kubernetes `Secret`, with the exact same value on every replica.
-  Nothing else needs configuring to sync alerts and manage cases.
+- **Encryption key as an env var, if you store any secret.**
+  `WAZUH_ALERT_MANAGER_ENCRYPTION_KEY` protects the AI provider key, enrichment
+  API keys and direct-webhook secrets; set it as a container environment
+  variable or through a Kubernetes `Secret`, with the exact same value on every
+  replica. Nothing else needs configuring to sync alerts and manage cases.
 - **Stateless pods are fine.** The plugin keeps no state on local disk; all of
   its data lives in the plugin-owned `wazuh-alert-status-v2-*` and
   `wazuh-alert-manager-v2-*` indices, so no extra volume is needed.
@@ -174,7 +169,7 @@ image works as well if you prefer to build your own:
 ```bash
 docker build -f docker/Dockerfile \
   --build-arg WAZUH_VERSION=4.14.10 --build-arg OSD_VERSION=2.19.6 \
-  --build-arg PLUGIN_VERSION=2.0.3 -t wazuh-dashboard-alert-manager:4.14.10 .
+  --build-arg PLUGIN_VERSION=3.0.0 -t wazuh-dashboard-alert-manager:4.14.10 .
 ```
 
 ```dockerfile
@@ -189,7 +184,7 @@ Verify an image before rolling it out:
 ```bash
 docker run --rm --entrypoint /usr/share/wazuh-dashboard/bin/opensearch-dashboards-plugin \
   ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:4.14.10 list
-# expected output includes: wazuhAlertManager@2.0.3
+# expected output includes: wazuhAlertManager@3.0.0
 ```
 
 ## What the installer does
@@ -244,7 +239,7 @@ line. Without a grant the plugin degrades rather than fails — see
 
 | Command | Effect |
 |---------|--------|
-| `install.sh --version 2.0.3` | Fresh install, upgrade, or same-version reinstall (`--version 3.0.0-rc.1` for the pre-release) |
+| `install.sh --version 3.0.0` | Fresh install, upgrade, or same-version reinstall |
 | `install.sh --grant-roles --indexer-admin-password <pw>` | (Re)apply the optional role grants without touching the installed plugin |
 | `install.sh --dry-run` | Resolve versions/artifacts and print the plan without changing anything |
 | `install.sh --no-restart` | Install but leave the dashboard stopped |

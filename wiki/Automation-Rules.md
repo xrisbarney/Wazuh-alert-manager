@@ -76,12 +76,15 @@ Entities are a fixed set that maps to Wazuh's standard decoder fields. Each enti
 | Destination port | `dstport` | `data.dstport` |
 | Source user | `user` | `data.srcuser` |
 | Destination user | `dstuser` | `data.dstuser` |
-| Process | `process` | `data.process.name`, falling back to `data.process` |
-| Agent (API only in 2.0.x) | `agent` | `agent.name` |
+| Process | `process` | `data.process.name`, falling back to `data.process`, then `data.audit.exe` |
+| File hash | `hash` | `syscheck.sha256_after`, `syscheck.sha1_after`, `syscheck.md5_after` (any of them) |
+| Domain | `domain` | `data.hostname` |
+| URL | `url` | `data.url` |
+| Agent (API only) | `agent` | `agent.name` |
 
 The `agent` entity is accepted by the rules API and the evaluator but is not yet offered in the Trigger dropdown; adding it to the dropdown is tracked as a future addition. Agent scope still belongs on Match.
 
-Fields are not selectable by arbitrary path. The sync job copies only a bounded projection of each native alert into plugin-owned storage (see [[Architecture]]), and that projection carries the fields above plus `agent`, `rule`, `manager`, `decoder`, and `location`. Fields produced by Wazuh's JSON decoder, such as `data.win.eventdata.targetUserName` or `data.win.eventdata.workstationName`, are not projected and cannot be used as entities in 2.0.x. Support for JSON-decoded fields is planned for a future release.
+Fields are not selectable by arbitrary path. The sync job copies only a bounded projection of each native alert into plugin-owned storage (see [[Architecture]]), and that projection carries the fields above plus `agent`, `rule`, `manager`, `decoder`, `location`, and `data.win.eventdata.ipAddress` (kept for indicator extraction, not an entity). Other fields produced by Wazuh's JSON decoder, such as `data.win.eventdata.targetUserName` or `data.win.eventdata.workstationName`, are not projected and cannot be used as entities. Support for JSON-decoded fields is planned for a future release.
 
 `data.srcuser` and `data.dstuser` are populated by Wazuh's regex-based decoders through the decoder `order` option ([Wazuh decoder syntax](https://documentation.wazuh.com/current/user-manual/ruleset/ruleset-xml-syntax/decoders.html)). Windows Event Channel alerts are decoded by the [JSON decoder](https://documentation.wazuh.com/current/user-manual/ruleset/decoders/json-decoder.html) into `data.win.*` and normally carry no `data.srcuser` or `data.dstuser`, so Source user and Destination user do not match them. Preview reports such alerts in the missing-entity count. If the host that generated the event is the grouping you need, scope the rule by agent on Match.
 
@@ -232,8 +235,8 @@ that separation and should be reserved for intentionally broad campaigns.
 
 ### Choosing values safely
 
-- Put host/agent scope on Match. The Agent entity is API-only in 2.0.x and is
-  not needed for host scoping.
+- Put host/agent scope on Match. The Agent entity is API-only and is not
+  needed for host scoping.
 - Use `Is present` when existence matters regardless of value.
 - Remember that `Is present` still separates identities by each observed value;
   it is not a single wildcard bucket under Separate by entity group.

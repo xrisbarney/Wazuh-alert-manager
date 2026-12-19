@@ -2,7 +2,7 @@
 
 ## Architecture decision
 
-Version 2.0.3 does not keep every case-linked alert in the live operational alias
+Since 2.0.3 the plugin does not keep every case-linked alert in the live operational alias
 forever. Doing so would recreate unbounded storage as closed cases accumulate.
 The shipped design separates:
 
