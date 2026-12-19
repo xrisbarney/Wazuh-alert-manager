@@ -2,27 +2,56 @@
 
 These Markdown files are the source for the project's GitHub **Wiki**. They are kept in the main repo for review; the wiki itself lives in a separate `*.wiki.git` repository.
 
+The wiki documents plugin **3.0.0**: one plugin for **Wazuh 5.0** (OpenSearch Dashboards 3.6.0) and **Wazuh 4.12.0–4.14.11** (OpenSearch Dashboards 2.19.1–2.19.7). Every page reads for both lines; where they differ, a page shows **On Wazuh 5.0** / **On Wazuh 4.x** side by side (findings in `wazuh-findings-v5-*` data streams versus alerts in `wazuh-alerts-*` indices, label severities versus numeric `rule.level`, UUID versus numeric rule ids, and so on). Readers of the 2.0 line are pointed to the `2.0` branch at the top of `Home.md` and `Installation.md`.
+
 ## Pages
+
+The order below matches `_Sidebar.md`.
+
+### Start here
 
 | File | Page |
 |------|------|
-| `Home.md` | Landing page |
-| `Installation.md` | Install / upgrade, incl. Docker & Kubernetes |
-| `User-Guide.md` | Alerts, Cases, Settings |
-| `Automation-Rules.md` | The rule engine |
-| `Reporting.md` | Metrics, exports and scheduled summaries |
-| `Notifications.md` | Delivery channels, events, outbox and webhook signing |
-| `AI-Analysis.md` | Optional LLM analysis |
-| `Security-Model.md` | Identity, egress, isolation |
-| `Architecture.md` | Sync job & indices |
-| `Lifecycle-Retention-and-RBAC.md` | Rollover, retention, retirement, restore, purge, and Wazuh RBAC |
-| `Case-Evidence-and-Case-Lifecycle.md` | Rollable cases, bounded evidence relationships, archive lookup, holds, and migration |
-| `Release-Notes-3.0.md` | Version 3.0.0: one plugin for Wazuh 4.12-4.14 and Wazuh 5.0, support matrix, upgrade behavior, and known issues |
+| `Home.md` | Landing page: what the plugin does, what changes between Wazuh 5.0 and 4.x, the supported-version matrix, and where to go next |
+| `Installation.md` | Install / upgrade with the one-line installer or by hand, exact OSD-version pinning, the three installer-created roles, Wazuh 5.0 specifics (bootstrap-write provisioning, `wazuh_alert_manager_store`), Wazuh 4.x specifics, environment variables, and Docker / Kubernetes |
+| `User-Guide.md` | The Workbench: the work queue (**Findings** on 5.0, **Alerts** on 4.x) as a data grid with filters, bulk actions and CSV export; the record flyout and its section rail; closing with a disposition; cases and the case flyout (linked records, assets, timeline, attack graph, indicators, tasks, attachments, report); the Settings rail |
+
+### Guides
+
+| File | Page |
+|------|------|
+| `Automation-Rules.md` | The rule engine: Match / Trigger / Actions / Safety editor, preview and activation gate, revisions and rollback, runtime card, queue settings and dead-letter queue; how a numeric level floor maps onto 5.0 severity labels |
+| `SLA.md` | Severity bands, targets per band under **Settings > Workflow > SLA**, due dates and the **Breached** / **Due within 1h** chips, the escalation scanner, the close-time verdict, the API-only due-date backfill, and how SLA feeds Reporting |
+| `Notifications.md` | Delivery channels (indexer Notifications channel or signed direct webhook), the eight events, the delivery outbox and dispatcher, webhook signing, the `wazuh_alert_manager_notify` role, and the egress allow-list |
+| `Enrichment.md` | Threat-intelligence lookups: which indicators are extracted, native verdict hints on each line, configuring AbuseIPDB / MISP / generic HTTP sources, the built-in **Wazuh CTI catalog (local)** source on 5.0, caching, the queue badge and filter, and the case Indicators section |
+| `Assets.md` | Asset criticality entries under **Settings > Intelligence > Assets** (stamped at sync time, used by the queue badge, filter, CSV column and automation floor) and the read-only asset context chips from `wazuh-states-*` via the `wazuh_alert_manager_native_read` role |
+| `AI-Analysis.md` | Optional bring-your-own-key LLM analysis of a record or a case: providers, configuration, what is and is not sent, key storage |
+| `Reporting.md` | The Reporting app: cohort picker, overview and per-analyst tabs, severity on both lines, HTML / Markdown / CSV / JSON exports, scheduled summaries, and the Discover / OpenSearch Reporting bridge |
+| `Lifecycle-Retention-and-RBAC.md` | Authorization matrix, the installer-created roles, internal users / SSO / LDAP, the retention safety model (rollover, retirement, restore, purge) and the storage boundary |
+| `Case-Evidence-and-Case-Lifecycle.md` | Rollable cases, bounded evidence relationships, alert retirement, archive lookup, evidence holds, and the non-destructive migration |
+
+### Reference
+
+| File | Page |
+|------|------|
+| `Architecture.md` | How one source tree serves both lines: the source layer and adapters, plugin-owned storage, sync, automation execution, cases and evidence, lifecycle, reporting, background jobs, and the supported builds |
+| `Security-Model.md` | Identity and attribution, data isolation, secrets at rest, outbound request policy, the AI egress boundary, automation blast radius, hardening, who can do what, and the roles the trial features need |
+| `Troubleshooting.md` | Common issues by symptom, each with an **On Wazuh 5.0** / **On Wazuh 4.x** pair where the lines differ, plus the known issues |
+| `FAQ.md` | Quick answers, including a section on the Wazuh 5.0 and 4.x differences |
+
+### Releases
+
+| File | Page |
+|------|------|
+| `Release-Notes-3.0.md` | Version 3.0.0: supported releases, what is new since the 2.0 line, upgrading from 2.x, and known issues |
 | `Release-Notes-2.0.md` | Version 2.0.3 highlights, compatibility, upgrade behavior, and validation evidence (historical; the 2.0 line ended at 2.0.4) |
-| `images/` | Browser screenshots captured from an installed release |
 | `Roadmap.md` | Version 2.0.3 shipped scope and its limitations (historical record, not a future roadmap) |
-| `Troubleshooting.md` | Common issues |
-| `FAQ.md` | Quick answers |
+
+### Other files
+
+| File | Purpose |
+|------|---------|
+| `images/` | Browser screenshots captured from an installed release, referenced from the pages by relative path |
 | `_Sidebar.md` / `_Footer.md` | Wiki chrome |
 
 ## Publish to the GitHub wiki
@@ -32,6 +61,7 @@ Enable the wiki on the repo (Settings → Features → Wikis) and create one pag
 ```bash
 git clone https://github.com/<owner>/<repo>.wiki.git
 cp wiki/*.md <repo>.wiki/
+cp -r wiki/images <repo>.wiki/
 cd <repo>.wiki
 git add .
 git commit -m "Add Wazuh Alert Manager wiki"

@@ -1,11 +1,65 @@
 # Troubleshooting
 
+Organised by symptom. Wazuh Alert Manager 3.0.0 is one plugin for Wazuh 5.0
+(OpenSearch Dashboards 3.6.0) and Wazuh 4.12.0-4.14.11 (OpenSearch Dashboards
+2.19.1-2.19.7); where the two lines behave differently each section carries an
+**On Wazuh 5.0** / **On Wazuh 4.x** pair. The first place to look for almost
+everything below is **Settings > Data > Storage & lifecycle** (source status,
+provisioning, store counts) and **Settings > Data > Background sync** (sync
+health), both backed by `GET /api/wazuh_alert_manager/system/health`.
+
+Everything the plugin logs goes through the `wazuh-dashboard` service; there is
+no separate log file:
+
+```bash
+sudo journalctl -u wazuh-dashboard -b --no-pager | \
+  grep -iE 'wazuhAlertManager|wazuh-alert-manager|ResponseError'
+```
+
+---
+
+## The plugin doesn't appear in the navigation
+
+1. Confirm it is installed:
+   `sudo /usr/share/wazuh-dashboard/bin/opensearch-dashboards-plugin list`
+   should print `wazuhAlertManager@3.0.0`.
+2. The **first start after an install or upgrade** rebuilds browser bundles and
+   can take several minutes. Wait, then hard-refresh the browser.
+3. Check that the dashboard is healthy: `sudo systemctl status wazuh-dashboard`.
+4. **The dashboard version must match the build exactly.** Each release zip is
+   compiled for one OpenSearch Dashboards version and the dashboard refuses to
+   load any other. After a Wazuh upgrade that changes the dashboard version
+   (for example 4.14.10 -> 4.14.11, or 4.x -> 5.0) rerun the installer so the
+   matching artifact is installed:
+
+   ```bash
+   curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash -s -- --version 3.0.0
+   ```
+
+   The installer picks the zip by the running dashboard's exact version. If
+   that version is not in its list it stops with
+   `Unsupported OpenSearch Dashboards version '<version>'. Supported: 2.19.1 2.19.2 2.19.3 2.19.4 2.19.5 2.19.6 2.19.7 3.6.0.`
+   — see [[Installation#supported-versions]].
+5. In a container, confirm the running image actually contains the plugin:
+   `docker run --rm --entrypoint /usr/share/wazuh-dashboard/bin/opensearch-dashboards-plugin <image> list`
+   should print `wazuhAlertManager@3.0.0`. The prebuilt images under
+   `ghcr.io/xrisbarney/wazuh-dashboard-alert-manager` do; a plain
+   `wazuh/wazuh-dashboard` image does not. See
+   [[Installation#container-deployments-docker--kubernetes]].
+
+Once the app loads, **Settings > About** shows **Plugin version**, **Target
+OpenSearch Dashboards** and **Target Wazuh** (`5.0.0 (reads wazuh-findings-v5-*
+data streams, read only)` or, for example, `4.14.10 (reads wazuh-alerts-*
+indices, read only)`), so you can confirm the right build is running.
+
+---
+
 <a name="indexer-503"></a>
 ## Dashboard shows HTTP 503 / "failed to start wazuh-indexer"
 
 **Symptom.** After a restart (especially an unclean shutdown, or on a smaller VM), the dashboard returns **503** and `systemctl status wazuh-indexer` shows `Active: failed (Result: timeout)`. The indexer log shows steady startup progress that simply gets cut off.
 
-**Cause.** This is **stock Wazuh**, not the plugin. `wazuh-indexer` (OpenSearch) loads many plugins (ML, KNN, neural-search, …) on a modest heap and can take **longer than systemd's default 3-minute start timeout** to become ready. systemd then SIGTERMs it mid-boot.
+**Cause.** This is **stock Wazuh**, not the plugin. `wazuh-indexer` (OpenSearch) loads many plugins (ML, KNN, neural-search, ...) on a modest heap and can take **longer than systemd's default 3-minute start timeout** to become ready. systemd then SIGTERMs it mid-boot. It happens on both lines.
 
 **Fix — raise the start timeout:**
 
@@ -17,7 +71,7 @@ sudo systemctl daemon-reload
 sudo systemctl start wazuh-indexer
 ```
 
-Then wait for it to come up (watch the cluster health go **red → yellow**):
+Then wait for it to come up (watch the cluster health go **red -> yellow**):
 
 ```bash
 curl -sk -u admin:<password> https://localhost:9200/_cluster/health | jq .status
@@ -29,7 +83,7 @@ On a **single-node** cluster, **yellow is normal and healthy** (replicas have no
 
 ## "No API available" / Wazuh API connection error (dashboard-wide)
 
-This is a Wazuh server-side issue, not the plugin — usually the `wazuh-manager` API daemon (e.g. `wazuh-modulesd`) is down. Restart the manager:
+A Wazuh server-side issue, not the plugin — usually the `wazuh-manager` API daemon is down:
 
 ```bash
 sudo systemctl restart wazuh-manager
@@ -37,282 +91,590 @@ sudo systemctl restart wazuh-manager
 
 ---
 
-## The plugin doesn't appear in the navigation
+<a name="wazuh-50-nothing-appears-in-the-findings-queue"></a>
+<a name="alerts-stop-syncing-after-a-dashboard-or-vm-restart"></a>
+## Nothing in the queue (Findings on 5.0, Alerts on 4.x)
 
-- Confirm it installed: `sudo /usr/share/wazuh-dashboard/bin/opensearch-dashboards-plugin list`.
-- The **first start after install** rebuilds browser bundles and can take several minutes — wait, then hard-refresh the browser.
-- Check `wazuh-dashboard` is active and healthy: `sudo systemctl status wazuh-dashboard`.
-- In a container, confirm the running image actually contains the plugin:
-  `docker run --rm --entrypoint /usr/share/wazuh-dashboard/bin/opensearch-dashboards-plugin <image> list`
-  should print `wazuhAlertManager@3.0.0`. The prebuilt images under
-  `ghcr.io/xrisbarney/wazuh-dashboard-alert-manager` do; a plain
-  `wazuh/wazuh-dashboard` image does not. See [[Installation#container-deployments-docker--kubernetes]].
+The queue only shows what the background sync has projected from the native
+Wazuh source into `wazuh-alert-status-v2-*`. Work through these in order.
 
----
+### 1. Read the source status
 
-## Alerts stop syncing after a dashboard or VM restart
-
-**Symptom.** Native `wazuh-alerts-*` indices continue receiving alerts, but the
-newest alert in Wazuh Alert Manager remains fixed at the time of a restart. The
-dashboard and indexer services may both report `active (running)`, while the
-plugin's sync watermark never advances.
-
-First check the services and the plugin version:
+Open **Settings > Data > Storage & lifecycle**. The callout at the top (or
+`source` in `GET /api/wazuh_alert_manager/system/health`) is what the sync
+worker decided on its last tick; it is persisted in the meta index as the
+document `source_state`:
 
 ```bash
-sudo systemctl --no-pager --full status \
-  wazuh-dashboard wazuh-indexer wazuh-manager
-sudo /usr/share/wazuh-dashboard/bin/opensearch-dashboards-plugin list | \
-  grep -i wazuhAlertManager
-sudo cat \
-  /usr/share/wazuh-dashboard/plugins/wazuhAlertManager/common/build_info.js
+curl -sk -u admin:<password> 'https://localhost:9200/wazuh-alert-manager-v2-meta/_doc/source_state?pretty'
 ```
 
-The background sync runs inside `wazuh-dashboard`; it does not have a separate
-service or log file. Query its logs through the systemd journal:
+| Callout title | `status` | Meaning | What to do |
+|---|---|---|---|
+| **Reading Wazuh 5.0 findings from wazuh-findings-v5-\*** / **Reading Wazuh 4.x alerts from wazuh-alerts-\*** | `ready` | The family resolved and `@timestamp` is mapped | Nothing here; go to step 3 |
+| **Waiting for Wazuh 5.0 findings (wazuh-findings-v5-\*)** / **Waiting for Wazuh 4.x alerts (wazuh-alerts-\*)** | `waiting` | The pattern is valid but `<pattern> matches no index or data stream yet; sync will start when Wazuh creates it.` Expected on a fresh stack before the first finding or alert | Confirm the manager is shipping (step 2); the sync starts by itself |
+| **Sync is stopped: the native source could not be validated** | `blocked` | The configuration cannot be honoured, or the probe failed | Read the reason in the callout body and fix the yml (below); the plugin never falls back to another pattern |
+| **Native source not checked yet** | `unknown` | No tick has run yet (the plugin is still starting, or sync is off) | Wait one interval; check **Settings > Data > Background sync** |
 
-```bash
-# Current boot
-sudo journalctl -u wazuh-dashboard -b --no-pager | \
-  grep -iE 'wazuhAlertManager|wazuh-alert-manager|ResponseError'
+The callout body also shows **Build target: Wazuh X / OpenSearch Dashboards Y**,
+**Source mode**, **Eligible** families and the probe counts
+(`Resolved N data stream(s), N index(es), N alias(es)`), which is enough to
+diagnose every `blocked` reason:
 
-# Across previous boots (adjust the date)
-sudo journalctl -u wazuh-dashboard \
-  --since '2026-08-28 00:00:00' --no-pager | \
-  grep -iE 'failed to provision|wazuh-alert-manager sync|sync lock|ResponseError'
-```
+- `sourceMode wazuh5_findings is not eligible for this build (eligible: wazuh4_alerts).`
+  (or the reverse) — `wazuh_alert_manager.sync.sourceMode` names the other
+  line's family. Each build reads exactly one family: a 5.0 build (OSD 3.6.0)
+  reads `wazuh-findings-v5-*`, a 4.x build (OSD 2.19.x) reads
+  `wazuh-alerts-*`. Leave `sourceMode` at `auto` or set it to the family the
+  build target allows; the setting cannot unlock the other family.
+- `sourceIndexPattern rejected for <family>: ...` — the optional
+  `wazuh_alert_manager.sync.sourceIndexPattern` override must stay inside the
+  family. **On Wazuh 5.0** each part must start with `wazuh-findings-v5` and
+  be a logical data-stream name (never a `.ds-` backing index, never
+  `wazuh-events-*`). **On Wazuh 4.x** each part must start with
+  `wazuh-alerts-`. `*`, `_all` and anything overlapping the plugin's own
+  stores are refused on both lines. Remove the override to get the default
+  back.
+- `wazuh-findings-v5-* resolved to plain indices, not data streams; refusing to guess the 5.0 layout.`
+  (5.0 only) — something created plain indices under the findings name.
+  Check `GET _data_stream/wazuh-findings-v5-*` on the indexer.
+- `<pattern> has no mapped @timestamp field; this is not a ... source.` — the
+  pattern matched something that is not Wazuh alert/finding storage.
+- `resolve failed: ...` — the dashboard's indexer user cannot resolve the
+  pattern. **On Wazuh 5.0** this usually means the role grants were not
+  applied; rerun `install.sh --grant-roles --indexer-admin-password <pw>` (see
+  [[Installation#role-grants]]).
 
-Related Wazuh logs are available through:
+The same information is logged once per tick as
+`wazuh-alert-manager sync: source <status>: <reason>` (`blocked` at error
+level, `waiting` at info level).
 
-```bash
-sudo journalctl -u wazuh-indexer -b --no-pager
-sudo journalctl -u wazuh-manager -b --no-pager
-sudo tail -n 200 /var/log/wazuh-indexer/wazuh-cluster.log
-sudo tail -n 200 /var/ossec/logs/ossec.log
-sudo journalctl -u filebeat -b --no-pager
-```
+### 2. Confirm the native source actually holds data
 
-In **Indexer management → Dev Tools**, compare the native and projected data
-and inspect the sync control documents:
+**On Wazuh 5.0** (Dev Tools or curl; `numeric_type: date` is needed because
+5.0 maps `@timestamp` as `date_nanos`, and it is what the plugin's own cursor
+uses):
 
 ```http
+GET _data_stream/wazuh-findings-v5-*
+GET _cat/indices/.ds-wazuh-findings-v5-*?v&s=index&expand_wildcards=all
+GET wazuh-findings-v5-*/_search
+{
+  "size": 1,
+  "sort": [{ "@timestamp": { "order": "desc", "numeric_type": "date" } }],
+  "_source": ["@timestamp", "wazuh.agent.name", "wazuh.rule.level", "wazuh.rule.title", "wazuh.rule.id", "wazuh.case"]
+}
+```
+
+`wazuh.rule.level` is the severity **label** (`informational` / `low` /
+`medium` / `high` / `critical`), `wazuh.rule.id` is a UUID, and each hit's
+`_index` is the physical backing index `.ds-wazuh-findings-v5-<category>-NNNNNN`.
+
+**On Wazuh 4.x:**
+
+```http
+GET _cat/indices/wazuh-alerts-*?v&s=index
 GET wazuh-alerts-*/_search
 {
   "size": 1,
   "sort": [{ "@timestamp": "desc" }],
-  "_source": ["@timestamp", "agent.name", "rule.level"]
+  "_source": ["@timestamp", "agent.name", "rule.level", "rule.id", "rule.description"]
 }
+```
 
-GET wazuh-alert-status-v2-read/_search
-{
-  "size": 1,
-  "sort": [{ "@timestamp": "desc" }],
-  "_source": ["@timestamp", "agent.name", "rule.level", "source_index"]
-}
+`rule.level` is the numeric level 0-16 and `rule.id` is numeric.
 
+If the newest native document is old on either line, the problem is upstream
+(`sudo journalctl -u wazuh-manager -b`, `sudo tail -n 200 /var/ossec/logs/ossec.log`,
+and on 4.x `sudo journalctl -u filebeat -b`).
+
+### 3. Check the sync cursor and the sync health
+
+Open **Settings > Data > Background sync**. The **Runtime health** badge is one
+of:
+
+| Badge | Meaning |
+|---|---|
+| **Paused** | **Enable background sync** is off (saved from this page; the yml `sync.enabled` is only the default) |
+| **Awaiting first successful sync** | No cursor document exists yet |
+| **Catching up** | A continuation cursor exists: the backlog exceeded `sync.batchSize` and the worker is draining it tick after tick |
+| **Stale watermark** | **Last successful watermark** is older than 3 x the interval (minimum 5 min) |
+| **Watermark advancing** | Normal |
+
+The cursor is one document per family, so a 4.x cursor is never replayed
+against findings:
+
+```http
+# On Wazuh 5.0
+GET wazuh-alert-manager-v2-meta/_doc/sync_state:wazuh5_findings
+
+# On Wazuh 4.x
 GET wazuh-alert-manager-v2-meta/_doc/sync_state
+
+# both lines
 GET wazuh-alert-manager-v2-meta/_doc/sync_settings
 GET wazuh-alert-manager-v2-meta/_doc/sync_lock
-GET wazuh-alert-manager-v2-meta/_doc/source_state
-GET _cat/indices/wazuh-alerts-*,wazuh-alert-status-v2-*,wazuh-alert-manager-v2-*?v
+GET wazuh-alert-status-v2-read/_search
+{ "size": 1, "sort": [{ "@timestamp": "desc" }], "_source": ["@timestamp", "agent.name", "rule.level", "severity_label", "source_index"] }
 GET _cat/aliases/wazuh-alert-status-v2-*?v
 ```
 
-On **Wazuh 5.0** the native source is the `wazuh-findings-v5-*` data streams
-and the sync cursor document is `sync_state:wazuh5_findings`:
+- `sync_settings.enabled` should be `true`; `completed_at` / `updated_at` on
+  the cursor should advance by one interval.
+- A missing `sync_lock` is harmless for up to one interval (the leader
+  recreates it). A missing lock **and** a frozen cursor mean the worker never
+  started: look for `failed to provision indices` in the dashboard log (see
+  the provisioning section below), because sync only starts after
+  provisioning succeeds.
+- Do not delete the cursor, reset its watermark or create the lock by hand.
+  The stored watermark is the safe resume point.
+- `source_index` on a projected record is the physical index the record was
+  read from (`.ds-wazuh-findings-v5-...` on 5.0, `wazuh-alerts-4.x-...` on
+  4.x); the flyout's **Raw JSON** re-reads that exact index, so once native
+  retention has deleted it the flyout shows **Original Wazuh evidence is no
+  longer available**.
 
-```http
-GET wazuh-findings-v5-*/_search
-{
-  "size": 1,
-  "sort": [{ "@timestamp": "desc" }],
-  "_source": ["@timestamp", "wazuh.agent.name", "wazuh.rule.level", "wazuh.rule.title"]
-}
+### 4. The cursor advances but the queue is still empty
 
-GET wazuh-alert-manager-v2-meta/_doc/sync_state:wazuh5_findings
-GET wazuh-alert-manager-v2-meta/_doc/source_state
-GET _data_stream/wazuh-findings-v5-*
+- **Severity floor at the source.** **On Wazuh 5.0** the floor is
+  `wazuh_alert_manager.sync.minSeverityLabel` (`informational` | `low` |
+  `medium` | `high` | `critical`); `sync.minRuleLevel` is ignored and logged as
+  `sync.minRuleLevel is ignored for wazuh5_findings (labelled severity)`. A
+  label set too high silently filters everything. **On Wazuh 4.x** the floor
+  is `wazuh_alert_manager.sync.minRuleLevel` (numeric); `sync.minSeverityLabel`
+  is ignored.
+- **Queue filters.** The queue loads with **Status** = Open + In progress and
+  **Time range** = Last 24 hours. Widen the range or add **Closed** and click
+  **Apply** before concluding nothing was synced. The **Total** tile in the
+  summary counts every status within the other filters.
+- **Level min / Level max on 5.0.** The numbers map to bands (0-3 low, 4-6
+  medium, 7-11 high, 12+ critical), so **Level min** 7 means High + Critical
+  and **Level max** 3 means Low + Informational. A narrow range can hide every
+  finding.
+
+### 5. Sync stopped after a dashboard or VM restart
+
+Native storage keeps receiving data but the newest record in the queue stays
+fixed at the time of a restart, while `wazuh-dashboard` and `wazuh-indexer`
+both report `active (running)`.
+
+```bash
+sudo systemctl --no-pager --full status wazuh-dashboard wazuh-indexer wazuh-manager
+sudo /usr/share/wazuh-dashboard/bin/opensearch-dashboards-plugin list | grep -i wazuhAlertManager
+sudo journalctl -u wazuh-dashboard --since '2026-11-01' --no-pager | \
+  grep -iE 'failed to provision|wazuh-alert-manager sync|sync lock|ResponseError'
 ```
 
-`source_state` records what the sync worker decided on its last tick:
-`status` is `ready` (syncing), `waiting` (the expected source does not exist
-yet, for example a fresh install before the first alert or finding), or
-`blocked` (the configured `sync.sourceMode` or `sync.sourceIndexPattern` is
-not valid for this build, or the pattern does not look like the expected
-source). The `reason` field explains it, and **Settings > Storage & lifecycle**
-shows the same information. The plugin never falls back to a different pattern; fix the
-configuration or wait for Wazuh to create the source.
-
-`sync_settings.enabled` should be `true`. A missing `sync_lock` is normally
-harmless for no more than one polling interval because a running sync worker
-recreates it. A missing lock combined with a frozen `sync_state.updated_at`
-means the worker probably never started.
+If the log shows `wazuhAlertManager: failed to provision indices: ...`, plugin
+initialisation stopped before the lifecycle, automation and sync workers were
+started; the dashboard process itself stays healthy. Fix the cause named in
+the message (on 5.0 almost always the store role, next section) and restart
+`wazuh-dashboard`. A restart surfaces such a problem because provisioning and
+retirement recovery run again; repeated VM shutdowns do not corrupt the
+watermark.
 
 **Known early-v2 failure.** Some development builds labelled `2.0.0` queried
-the `_id` metadata field with a prefix query during retirement recovery. On the
-OpenSearch version shipped with Wazuh 4.14, startup then logs:
-
-```text
-wazuhAlertManager: failed to provision indices:
-search_phase_execution_exception: [query_shard_exception]
-Reason: Can only use prefix queries on keyword and text fields - not on [_id]
-which is of type [_id]
-```
-
-The dashboard process remains healthy, but plugin initialization stops before
-the lifecycle, automation, and sync workers are started. A restart exposes the
-problem because initialization and retirement recovery run again; repeated VM
-shutdowns do not themselves corrupt the watermark.
-
-**Fix.** Install the current release (3.0.0; the installer picks the
-artifact for the running dashboard's exact OpenSearch Dashboards version,
-verifies its SHA-256 and backs up the previous install) and let the installer
-restart the dashboard:
-
-```bash
-curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash
-```
-
-Do not delete the sync state, reset its watermark, or manually create the lock.
-The stored watermark is the safe resume point. After the upgrade, verify that
-there is no new `failed to provision indices` message and query `sync_state`
-again after one polling interval. Its `updated_at` and `completed_at` values
-should advance. If the backlog exceeds the configured batch size, the plugin
-persists a point-in-time cursor and continues draining batches immediately; the
-native and projected newest timestamps should converge.
+the `_id` metadata field with a prefix query during retirement recovery and
+logged `Can only use prefix queries on keyword and text fields - not on [_id]`
+under `failed to provision indices`. Installing 3.0.0 fixes it; the stored
+watermark is reused and, if the backlog exceeds the batch size, the worker
+persists a point-in-time cursor and drains it batch by batch (**Catching up**).
 
 ---
 
-## Analyst/assignee metrics are empty
+## Provisioning errors: "Plugin storage is not provisioned"
 
-Current operational data is stored under the `wazuh-alert-status-v2-*` aliases and generations, where `assigned_to` is mapped as a keyword. Check system health and dashboard migration logs for a failed v2 provisioning or legacy migration step. Do not point the plugin at a native Wazuh index or broaden its managed write prefixes. Repair the failed v2 migration/provisioning issue before rebuilding an affected plugin-owned generation.
+**Symptom.** **Settings > Data > Storage & lifecycle** shows the danger callout
+**Plugin storage is not provisioned**, `GET /system/health` answers
+`provisioned: false`, and the dashboard log has
+`wazuhAlertManager: failed to provision indices: ...`. Nothing syncs until this
+is fixed, because every background worker starts after provisioning.
+
+**On Wazuh 5.0** there are two platform differences, both handled by the
+plugin once the role exists:
+
+1. **The dashboard's indexer user is read-only on `wazuh-*`.** It needs the
+   installer-created `wazuh_alert_manager_store` role (`indices_all` on the two
+   exact plugin prefixes `wazuh-alert-status-v2-*` and
+   `wazuh-alert-manager-v2-*`, plus the cluster permissions
+   `manage_point_in_time` and `cluster_composite_ops`; nothing on native
+   storage). A 403 on `wazuh-alert-status-v2-*` or `wazuh-alert-manager-v2-*`
+   in the provisioning message means the role is missing or not mapped. Rerun
+   the installer's grants:
+
+   ```bash
+   sudo /path/to/install.sh --grant-store-role    # store role only
+   sudo /path/to/install.sh --grant-roles         # store + native read + notify
+   ```
+
+   On 5.0 the installer reads the admin password from
+   `/etc/wazuh-indexer/export/credentials.env` when it exists; otherwise pass
+   `--indexer-admin-password <pw>` or set `WAZUH_INDEXER_ADMIN_PASSWORD`. If
+   no credentials are available it prints the exact role and
+   `rolesmapping` REST calls to apply by hand (the dashboard user defaults to
+   `kibanaserver`; use `--dashboard-user` otherwise). Then restart
+   `wazuh-dashboard`.
+2. **`cluster.blocks.create_index` is set**, so the plain create-index call
+   fails with `index_create_block_exception`. The plugin falls back to a
+   temporary plugin-owned index template plus one bootstrap write (document
+   `_wam_bootstrap`, deleted again together with the template) and logs
+   `Created <index> through a bootstrap write (this cluster blocks the create-index API; mappings and aliases came from a temporary plugin-owned template)`.
+   **That line is normal on 5.0.** If you see the block exception in the
+   `failed to provision indices` message instead, the template could not be
+   put — again a privilege problem on the dashboard user; apply the store role.
+
+**On Wazuh 4.x** the dashboard's indexer user already writes `wazuh-*` through
+`manage_wazuh_index`, so no store role is created or needed (the installer
+skips it on OpenSearch Dashboards 2.x) and the plain create-index API is used.
+A provisioning failure on 4.x is a genuine indexer problem (red cluster, disk
+watermark, a hand-edited mapping that no longer validates — the message says
+`required mapping for <index> ...`). Fix it and restart `wazuh-dashboard`.
+
+Related: **Settings > Data > Storage & lifecycle** answers 404
+`Lifecycle settings are not provisioned yet.` for the lifecycle policy until
+the meta index exists; the same fix applies.
 
 ---
 
-## A rule isn't firing
+<a name="asset-or-enrichment-chips-read-no-access"></a>
+## Enrichment or asset chips read "no access", lookups refused by the egress policy
 
-- Confirm the rule is enabled and the runtime badge says **Queue running**. A disabled rule and a paused queue are independent states.
-- Preview the exact saved revision. Check matching totals, missing-entity count/rate, truncation, precondition skips, conflicts, and safety/rate-cap skips.
-- Match owns agent scope. On Trigger, verify each AND predicate can resolve from the same alert and that at least one OR group can match. Missing values do not form an `unknown` group.
-- Entity comparison is normalized: ports must be 0-65535, user/process values are lowercased, and IP values must be valid canonicalizable addresses.
-- Entities read fixed Wazuh fields (`data.srcip`, `data.dstuser`, and so on; see the entity field table in [[Automation-Rules]]). Alerts decoded by Wazuh's JSON decoder, including Windows Event Channel events, usually have no `data.srcuser`/`data.dstuser`, so user entities do not match them and Preview counts them as missing entities. JSON-decoded fields such as `data.win.eventdata.*` are not supported as entities.
-- For a burst, threshold and sliding window apply independently to each resolved group/key. Cooldown and quiet-period rearm can legitimately suppress a repeated sustained burst.
-- Rules act only on alerts newly ingested into the plugin. Creating, editing, or enabling a rule does not evaluate alerts already ingested, and there is no replay/backfill control.
+### "no access" / "No read access to wazuh-threatintel-enrichments*"
 
-## Automation queue is paused or admission is closed
+The asset context chips read `wazuh-states-*` and the 5.0 built-in **Wazuh
+CTI catalog (local)** enrichment source reads `wazuh-threatintel-enrichments*`,
+both **as the signed-in analyst**, so a 403 becomes a soft state rather than
+an error:
 
-- **Queue paused** preserves enabled rules and durable events but stops processing. An `all_access` administrator can resume it from the Automation runtime panel.
-- Admission closes when the active backlog or deferred-event cap is reached. Review queue state counts and increase caps only after checking worker health and capacity.
-- Work completed after resume is delayed completion of ingestion-time events using their captured ruleset revisions, not a historical replay using current rules.
-- If controls are read-only, the effective Wazuh/OpenSearch Security identity lacks `all_access`. Configure role mappings using the [Wazuh user administration documentation](https://documentation.wazuh.com/current/user-manual/user-administration/index.html); an SSO/LDAP group name alone is not sufficient.
+- A chip reads **no access** with the tooltip
+  `<chip>: no read access to the Wazuh states index (map the wazuh_alert_manager_native_read role to this user).`
+- The CTI source answers
+  `No read access to wazuh-threatintel-enrichments*; map the wazuh_alert_manager_native_read role (install.sh) to this user.`
 
-## Automation dead-letter events
+Fix: map the installer-created `wazuh_alert_manager_native_read` role (read on
+`wazuh-states-*` and `wazuh-threatintel-enrichments*`) to the analysts'
+backend role. The installer maps it to the dashboard user and prints the
+call for everyone else:
 
-- The dead-letter list is cursor-paginated. Use **Next** and **Previous** rather than assuming the first page is complete.
-- **Retry** requeues the recoverable event with its captured ruleset snapshot and is idempotent. It does not apply current rules to historical alerts.
-- **Resolve** removes the dead-letter document without running it. Use this only after determining that the event should not be retried or its payload is unrecoverable.
-- Both mutations require `all_access`. A recurring stage/error after retry indicates an underlying mapping, payload, authorization, or storage issue; inspect the dashboard log before repeatedly retrying.
-
----
-
-## Wazuh 5.0: nothing appears in the Findings queue
-
-A Wazuh 5.0 build reads the `wazuh-findings-v5-*` data streams, never the 4.x
-`wazuh-alerts-*` indices. Source detection runs every sync tick and records its
-outcome in the plugin's meta index as the document `source_state`, which is
-also what **Settings > Storage & lifecycle** shows. Read it first:
-
-```bash
-curl -sk -u admin:<password>   'https://localhost:9200/wazuh-alert-manager-v2-meta/_doc/source_state?pretty'
+```http
+PUT _plugins/_security/api/rolesmapping/wazuh_alert_manager_native_read
+{ "users": ["kibanaserver"], "backend_roles": ["<analyst group>"] }
 ```
 
-| `status` | Meaning | What to do |
+**On Wazuh 5.0** the dashboard user needs the role too (that line ships it
+read-only on `wazuh-*`). **On Wazuh 4.x** the indexer user already reads
+`wazuh-*`, so the role matters mainly for analysts. `install.sh --grant-roles`
+re-applies it on both lines. See [[Assets#the-wazuh_alert_manager_native_read-role]].
+
+### "n/a" / "not indexed on 4.x" / "not available on this install"
+
+- **On Wazuh 4.x** the **SCA checks** chip always reads **not indexed on
+  4.x** (SCA results live in the manager, not the indexer) and a
+  **Configuration Assessment** deep link is shown instead. This is not an
+  error. **On Wazuh 5.0** the chip shows real `<n> failed` counts from
+  `wazuh-states-sca*`.
+- A chip reading **n/a** means the states index for that family does not
+  exist on this install (tooltip: `<chip>: not available on this Wazuh line.`);
+  **no data** means it exists but holds nothing for this agent.
+- The CTI source answering
+  `The local CTI catalog (wazuh-threatintel-enrichments*) is not available on this install (Wazuh 5.0 with a synced CTI catalog is required).`
+  means the catalog index is missing or empty. It is a 5.0 feature; on a 4.x
+  build the source is not listed at all.
+- The **Lookups** cell warning
+  `No enrichment source is enabled for this type (Settings > Enrichment).`
+  means no enabled source supports that indicator type; enable one under
+  **Settings > Intelligence > Enrichment** and click **Save enrichment
+  settings**.
+
+### "host ... is not allowed" / "cannot target localhost" (egress policy)
+
+Remote enrichment sources (AbuseIPDB, MISP, Generic HTTP) and direct-webhook
+receivers are validated by the same outbound policy, at save time and again
+at send time. The messages tell you which rule refused the URL:
+
+| Message | Cause | Fix |
 |---|---|---|
-| `ready` | The family resolved and `@timestamp` is mapped | Nothing; look at the cursor below |
-| `waiting` | The pattern is valid but nothing matches it yet | Wait for the first finding to be written; confirm the manager is shipping |
-| `blocked` | The configured pattern is outside the family this build may read, or the probe failed | Fix `wazuh_alert_manager.sync.sourceIndexPattern` / `sync.sourceMode`, or grant the read. The plugin never falls back to another pattern |
+| `... host <h> is not allowed. Add it to WAZUH_ALERT_MANAGER_EGRESS_ALLOWED_HOSTS on the dashboard service.` | The env var is set, so every public host must be listed | Add the hostname (including `api.abuseipdb.com` if you use AbuseIPDB) to the comma-separated list on the `wazuh-dashboard` service and restart it |
+| `... cannot target localhost or a local hostname.` | `localhost`, `*.localhost`, or a `.internal` / `.local` / `.home.arpa` name that is not allowlisted | List the local-suffix name in `WAZUH_ALERT_MANAGER_EGRESS_ALLOWED_HOSTS`; that is the only way to reach a private receiver or lab intel service |
+| `... cannot target an IP literal; use a public hostname.` | IP address in the URL | Use a DNS name (IP literals are never accepted) |
+| `... must use HTTPS.` | Plain `http` | Use HTTPS, or for a lab host that is allowlisted switch on **Insecure transport (lab only)** |
 
-Then check that the source actually holds data, and what shape it is in:
+The env var is set on the dashboard service, never in the yml; the current
+list is echoed to administrators as **Currently allowed hosts:** at the top of
+**Settings > Intelligence > Enrichment** and in the **Channels** help text of
+**Settings > Workflow > Notifications**. See
+[[Enrichment#egress-policy-and-wazuh_alert_manager_egress_allowed_hosts]] and
+[[Installation#environment-variables-on-the-dashboard-service]].
+
+### "Encryption key not configured"
+
+The danger callout on **Settings > Intelligence > Enrichment**,
+**Settings > Workflow > Notifications** and **Settings > Intelligence > AI
+analysis** means `WAZUH_ALERT_MANAGER_ENCRYPTION_KEY` (32+ characters) is not
+set on the dashboard service. No API key or webhook secret can be saved until
+it is. If the key was rotated after a secret was saved, key-bearing sources
+error individually (`<source>: error` badge) while key-less sources still
+run; re-enter the secret. See [[Security Model|Security-Model#secrets-at-rest]].
+
+---
+
+## Notifications stay queued, fail, or never arrive
+
+Open **Settings > Workflow > Notifications** and read the **Delivery outbox**
+panel (every signed-in user sees it; administrators also see the **Lease
+holder**, the recorded error text and the **Retry** action).
+
+1. **Nothing is ever queued.** The **Delivery** switch must read
+   **Notifications enabled**; while it reads **Notifications disabled
+   (bindings are kept, nothing is sent)** nothing is enqueued and automation
+   logs `rule.action skipped, notifications are disabled in Settings > Notifications`.
+   A channel whose **Events** list is empty is kept but receives nothing;
+   check the **Events** column. Rule, SLA-escalation and report-schedule
+   channel ids bypass the event binding but still need the channel to exist and
+   be enabled.
+2. **Entries stay `pending`.** The **Last dispatcher tick** stat reads
+   **disabled** or **never**, or the warning
+   `The dispatcher is disabled on this dashboard replica (wazuh_alert_manager.notifications.dispatcher.enabled: false); queued entries stay pending unless another replica delivers them.`
+   is shown. Set `wazuh_alert_manager.notifications.dispatcher.enabled: true`
+   on at least one replica. `GET /api/wazuh_alert_manager/notifications/status`
+   returns the last tick.
+3. **`failed` with `HTTP 403`.** The recorded error ends with
+   `(hint: map role wazuh_alert_manager_notify to the dashboard user)`; for a
+   Notifications channel it also says
+   `The acting user needs the alerting monitor/execute permission`. The
+   background dispatcher sends as the dashboard's indexer user, which needs the
+   installer-created `wazuh_alert_manager_notify` role (alerting
+   `monitor/execute`, notifications `configs/get` and `feature/publish`, read
+   on `wazuh-alert-manager-v2-notifications*`). Re-apply with
+   `install.sh --grant-roles --indexer-admin-password <pw>` on either line,
+   then **Retry** the entries. A **Test** send runs as *you* and needs the
+   same grant on your own account.
+4. **`failed` with `The Alerting plugin is not available on this indexer.`**
+   Notifications channels are delivered through an inline Alerting monitor;
+   the indexer must have the Alerting and Notifications plugins (stock Wazuh
+   indexers do).
+5. **A direct webhook fails with an egress message.** See the egress table
+   above; the dispatcher re-checks the policy at send time. If
+   `WAZUH_ALERT_MANAGER_EGRESS_ALLOWED_HOSTS` was narrowed after the channel
+   was saved, the channel loads as **Blocked by egress policy** with the
+   callout `<id>: disabled by the server`, its pending entries are
+   dead-lettered with `Channel "<id>" is blocked by the egress policy: ...`,
+   and the settings cannot be saved until it is edited or removed.
+6. **Retried an hour later rather than on the backoff table (30 s, 2 min,
+   10 min, 30 min, 1 h).** The webhook signing secret could not be decrypted:
+   `WAZUH_ALERT_MANAGER_ENCRYPTION_KEY` is unset or differs from the value used
+   when the secret was saved. Each such retry still consumes one of the five
+   attempts, so the entry becomes `dead`; set the variable (or re-enter the
+   secret), then **Retry**.
+7. **`dead`.** Five attempts failed, or the channel was removed, disabled or
+   blocked by the policy (those are dead-lettered immediately). An
+   administrator's **Retry** puts it back to `pending` with the attempt count
+   kept, so a persistent failure is dead again after one more try: fix the
+   cause first.
+8. **A Notifications-channel delivery "succeeds" but arrives as plain text.**
+   The picker warns
+   `This webhook channel sets header_params without "Content-Type: application/json", so the indexer delivers text/plain. Add the header in the Notifications app.`
+   Fix it in the Notifications app, not in the plugin.
+
+**On Wazuh 5.0** two more things apply:
+
+- The indexer refuses private receivers for Notifications channels by default
+  (`host_deny_list`); use a direct webhook for a private receiver (allowlisted
+  by a local-suffix name) or override the list on the indexer.
+- Wazuh 5.0 ships placeholder Notifications channels (`default_*`, disabled,
+  placeholder URL). The picker flags them:
+  `Wazuh 5.0 placeholder channel: it is disabled and carries a placeholder URL. Configure and enable it in the Notifications app before binding it.`
+
+**On Wazuh 4.x** there is no `host_deny_list` hint and no placeholder channels;
+everything else, including the `wazuh_alert_manager_notify` role, is the same.
+See [[Notifications#delivery-outbox]].
+
+---
+
+## An automation rule isn't firing
+
+1. **Is it enabled, and is the queue running?** On **Settings > Workflow >
+   Automation rules** the **State** switch must be on and the **Automation
+   runtime** badge must read **Queue running**. A disabled rule and a paused
+   queue are independent. A new rule is always saved as a **Draft**; flipping
+   its switch opens the editor on **6. Preview** with the toast **Preview
+   required before activation**. Run **Preview last 24 hours** on the *saved*
+   definition (the button is disabled until the draft is saved; a changed
+   definition shows **Preview is stale**), then switch on **Enable after save**
+   and save. The server refuses otherwise with
+   `Preview the current saved rule definition successfully before enabling it.`
+2. **Rules act on first ingestion only.** An alert or finding is evaluated
+   once, when the sync first projects it. Creating, editing or enabling a rule
+   does not evaluate records already in the queue, and there is no replay or
+   backfill control; **Preview** is a read-only simulation.
+3. **Read the preview numbers.** **Matching alerts** 0 means the Match stage
+   never hits; a high **Missing entities** rate means the Trigger's entity
+   predicates cannot be resolved from the matched records (a missing field
+   never forms an `unknown` group); **Precondition/planner skips** means the
+   record was not in an allowed status or was already assigned;
+   **Skipped by safety caps** / **Rate cap reached** point at the Safety tab.
+4. **Match values differ by line.**
+   **On Wazuh 5.0**: **Rule IDs** are UUIDs (`wazuh.rule.id`), **Rule
+   groups** are the finding's tags (`attack.t1110`, `wazuh-fim`,
+   `wazuh-generic-1`), and **Minimum level** applies through the severity
+   bands — any value, even 0, excludes `informational` findings because that
+   label has no numeric range. Entities such as **Source user** come from ECS
+   fields (`source.user.name`, `user.name`); `data.audit` is always empty so
+   the **Process** entity has no auditd fallback.
+   **On Wazuh 4.x**: **Rule IDs** are numeric (`5710`), **Rule groups** are
+   the classic decoder groups (`authentication_failed`, `sshd`, `syscheck`),
+   and **Minimum level** compares `rule.level` directly. Alerts decoded by the
+   JSON decoder (Windows Event Channel included) usually have no
+   `data.srcuser` / `data.dstuser`, so user entities count as missing; and
+   co-occurrence rules keyed on `srcuser` cannot match 4.x `su` events because
+   the decoder does not populate the field (the same rule works on 5.0).
+   See [[Automation-Rules#match-values-on-wazuh-50-and-wazuh-4x]].
+5. **Last fired reads "Never" although Preview matched.** The companion
+   counter is written only for rules that *applied* an action in a batch. A
+   rule that matched but changed nothing (the status was already set, the
+   record was already assigned under the **Only unassigned alerts**
+   precondition, a higher-priority rule with **Stop processing** won) stays
+   at **Never**.
+6. **Entity normalisation.** Ports must be integers 0-65535, user and process
+   values are lower-cased, IPs are canonicalised, and an **Equals** predicate
+   with a blank value is rejected; a burst's threshold and window apply per
+   resolved group, and cooldown / **Rearm after quiet** can legitimately
+   suppress a sustained burst.
+7. **Editing entity groups** needs the rule disabled first:
+   `Disable and save the rule before changing entity groups, then save, preview, and enable the new definition.`
+
+### Queue paused or admission closed
+
+- **Queue paused** keeps enabled rules and admitted events but processes
+  nothing; an `all_access` administrator switches **Process automation
+  queue** back on and clicks **Save queue settings**.
+- The runtime line reads `Admission is closed` when the active backlog reaches
+  **Active backlog cap** (events are then `deferred`) or the **Deferred cap**
+  is reached (events go to the dead-letter queue with stage `admission` and
+  error `automation deferred backlog limit reached`). Raise the caps only
+  after checking that workers are healthy; work completed after a resume is
+  delayed completion of ingestion-time events with their captured ruleset, not
+  a historical replay.
+- Read-only controls mean your effective Security identity lacks
+  `all_access`; an SSO/LDAP group name alone is not enough (see
+  [[Lifecycle-Retention-and-RBAC#authorization-matrix]]).
+
+### Dead-letter queue
+
+- The list is cursor-paginated (25 per page); use **Next** / **Previous**.
+- **Retry** re-queues the original ingestion-time event with its captured
+  ruleset snapshot (idempotent); it never applies current rules to old
+  records. **Resolve** removes the entry without running it.
+- Both need `all_access`. The same stage and error recurring after a retry
+  points at a mapping, payload, authorization or storage problem; read the
+  dashboard log before retrying again.
+
+---
+
+## SLA fields are missing (no Due countdown, empty SLA report, no escalations)
+
+Due timestamps are stamped once, when a record is first projected
+(`reporting.sla_due_at` / `reporting.assign_due_at` on alerts and findings,
+`sla_due_at` on cases); they are never rewritten by a sync replay.
+
+| Symptom | Cause | What to do |
+|---|---|---|
+| **Due** column shows `—` on records synced before an upgrade or a policy change | They were projected under an older policy (or none) | A targets change saved under **Settings > Workflow > SLA** starts the due-date backfill automatically; otherwise run it by hand (below) |
+| **Due** is `—` on a case created by an automation rule | Automation-created cases carry no `sla_due_at` | Expected. The scanner and **Currently breached** still treat such a case as due at `created_at` + its band's resolve target; the queue chips **Breached** / **Due within 1h** do not match it |
+| **Due** is `—` on a record with no severity | No band -> no target | Expected (an unrecognised 5.0 label, or a 4.x alert without `rule.level`) |
+| **Due** is `—` on closed records | Closed records never show a countdown | Expected; their verdict is in `reporting.sla_tier` / `reporting.sla_met` |
+| No **Escalated** badges, no **SLA breached** history rows | The escalation scanner is not running, or no rule qualifies yet | Read the status line under **Escalations** on **Settings > Workflow > SLA** (below) |
+
+**Run the due-date backfill (administrator, API only — there is no button):**
 
 ```bash
-# the findings family exists and has documents
-curl -sk -u admin:<password>   'https://localhost:9200/_cat/indices/wazuh-findings-v5-*?v&s=index'
+# start (202 running, 200 skipped when another replica holds the lease)
+curl -sk -u <admin>:<pw> -X POST -H 'osd-xsrf: true' \
+  https://<dashboard>/api/wazuh_alert_manager/sla/backfill
 
-# newest finding, with the fields the adapter reads
-curl -sk -u admin:<password> -H 'Content-Type: application/json'   'https://localhost:9200/wazuh-findings-v5-*/_search?pretty' -d '{
-    "size": 1,
-    "sort": [{"@timestamp": {"order": "desc", "numeric_type": "date"}}],
-    "_source": ["@timestamp","wazuh.rule.level","wazuh.agent","event.index","event.doc_id","wazuh.case"]
-  }'
+# progress
+curl -sk -u <admin>:<pw> https://<dashboard>/api/wazuh_alert_manager/sla/backfill
 ```
 
-`numeric_type: date` is required because 5.0 `@timestamp` is `date_nanos`; a
-plain sort against a nanosecond field is what the plugin's own cursor uses.
+`status` is `running`, `completed`, `partial` (documents changed concurrently
+on every pass — run it again), `failed` (the short reason is in `error`, the
+full text in the dashboard log) or `skipped`. The backfill touches **only
+open / in-progress alerts and findings**: closed records keep their due date
+and verdict, and cases are never backfilled (a case's `sla_due_at` is
+recomputed when its severity is changed). It derives the band from
+`rule.level` **on Wazuh 4.x** and from `severity_label` **on Wazuh 5.0**
+(`informational` counts as Low), so one run works on either line.
 
-Finally, the 5.0 sync cursor lives in its **own** document so a 4.x cursor is
-never replayed against findings:
+**Scanner status** (line under **Escalations** on **Settings > Workflow > SLA**,
+also `GET /api/wazuh_alert_manager/sla/escalation/status`):
 
-```bash
-curl -sk -u admin:<password>   'https://localhost:9200/wazuh-alert-manager-v2-meta/_doc/sync_state%3Awazuh5_findings?pretty'
-```
+- `Scanner disabled on this dashboard (wazuh_alert_manager.sla.escalation.enabled).`
+  — enable it on at least one replica.
+- `Scanner not running on this dashboard (plugin not initialised).` —
+  provisioning failed on start; see the provisioning section.
+- `Scanner enabled (every 60s); no tick recorded yet.` — wait one tick.
+- `Last tick <time>: N alert(s) and N case(s) newly breached, N escalated ...; N recent error(s).`
+  — the errors are sanitised (type + HTTP status); the full text is in the
+  dashboard log.
 
-(The 4.x cursor is `sync_state`.) If the cursor is advancing but the queue is
-empty, check `sync.minSeverityLabel` — on 5.0 `sync.minRuleLevel` is ignored,
-and a label floor set too high silently filters everything at the source.
-
----
-
-## Wazuh 5.0: provisioning or writes fail
-
-- **`cluster_block_exception` on create index.** The 5.0 indexer sets
-  `cluster.blocks.create_index: true`. The plugin works around this with a
-  temporary plugin-owned template plus a bootstrap write and logs
-  `Created ... through a bootstrap write`. If you see the block instead, the
-  template could not be created — check the dashboard user's privileges.
-- **403 writing `wazuh-alert-status-v2-*`.** The 5.0 dashboard indexer user is
-  read-only on `wazuh-*`. Run `install.sh --grant-roles` (or create
-  `wazuh_alert_manager_store` by hand from the role the installer prints).
-
----
-
-## Asset or enrichment chips read "no access"
-
-The asset chips read `wazuh-states-*` and the 5.0 local CTI source reads
-`wazuh-threatintel-enrichments*`, both **as the signed-in user**, so a 403
-becomes a "no access" chip rather than an error. Map
-`wazuh_alert_manager_native_read` to the analyst's role (the installer prints
-the exact `rolesmapping` call), or re-apply the grants with
-`install.sh --grant-roles`. A chip reading "not available" means the index does
-not exist on this line — for example, there is no `wazuh-states-sca` on Wazuh
-4.x, where the SCA chip reads *not indexed on 4.x* and links to Configuration
-Assessment instead.
+Remember that a breach is stamped once and never cleared, escalations fire
+once per record per rule, and `sla.breached` notifications are suppressed for
+records whose due date passed more than
+`wazuh_alert_manager.sla.escalation.breachNotifyGraceMinutes` (default 1440)
+before the stamping tick — the log then says
+`... stamped without an sla.breached notification`. The label of the
+escalation editor's **Channel ids** field says nothing is sent yet; that text
+is stale — `sla.escalated` *is* delivered to those ids when notifications are
+enabled. See [[SLA#the-due-date-backfill]] and [[Reporting#sla-targets]].
 
 ---
 
-## Notifications stay queued
+## Reporting: "Some timing is unavailable for this cohort", empty analyst metrics
 
-Open **Settings > Notifications** and read the outbox:
-
-- **`failed` with a 403** — the dashboard's indexer user is missing
-  `wazuh_alert_manager_notify`; the recorded error says so. Re-apply with
-  `install.sh --grant-roles --indexer-admin-password <pw>`.
-- **`failed` on a direct webhook with an egress reason** — the URL is not https
-  to a public host. Add the hostname to
-  `WAZUH_ALERT_MANAGER_EGRESS_ALLOWED_HOSTS` on the dashboard service and
-  restart it.
-- **Retried an hour later rather than on the backoff table** — the webhook
-  secret could not be decrypted: `WAZUH_ALERT_MANAGER_ENCRYPTION_KEY` is unset,
-  or differs from the value the replica that saved it used. Each of those
-  retries still consumes a delivery attempt, so the entry is `dead` after five:
-  set the variable and then use **Retry** on the dead entries.
-- **`dead`** — five attempts failed, or the channel was deleted or disabled. An
-  administrator can **Retry** it, which keeps the attempt count.
-- **Nothing is claimed at all** — `notifications.dispatcher.enabled` is false,
-  or no replica holds the `notification_dispatcher` lease. `GET
-  /api/wazuh_alert_manager/notifications/status` shows the last tick.
+- The warning on the **Reporting** page means some alerts in the cohort were
+  closed or assigned before the write-time `reporting.*` fields existed (a
+  2.x upgrade). They are omitted from timing, not estimated. The plugin
+  materialises them with a resumable backfill on every start (500 per page);
+  if it is interrupted the log says
+  `wazuhAlertManager: reporting backfill will retry on next start` and the next
+  restart continues. Reload the page after it finishes.
+- Empty **Workload** / **Performance** / **Leaderboard** tabs with data in the
+  queue usually mean the cohort window (default **now-7d** to **now**) holds
+  no assigned or resolved records; the metrics read the live
+  `wazuh-alert-status-v2-read` alias only, never archived generations.
+- **SLA breakdown by severity** lists only closed alerts that carry a
+  resolution time. **On Wazuh 5.0** the **Targets:** line shows no level
+  ranges; **On Wazuh 4.x** it reads `Critical (level 12+) 1h · ...`.
 
 ---
 
 ## Upgrade didn't pick up new fields
 
-Mapping changes are applied idempotently on start. If an additive change couldn't be applied it is logged and skipped (fail-safe). Check the dashboard log for `wazuh-alert-manager` migration lines; a reindex resolves anything incompatible.
+Mapping changes are applied idempotently on start. If an additive change could
+not be applied it is logged and skipped (fail-safe). Check the dashboard log
+for `wazuh-alert-manager` migration lines; a reindex of the affected
+plugin-owned generation resolves anything incompatible. Never point the plugin
+at a native Wazuh index or broaden its managed write prefixes to work around a
+failed migration; repair the failed provisioning or migration step instead.
+
+---
+
+## Known issues
+
+- On Wazuh 4.14.11 (OpenSearch Dashboards 2.19.7) the dashboard's own
+  `@osd/config-schema` does not enforce bounded-string request checks, so a
+  hand-crafted API request can pass an empty string or a non-string where a
+  `string({ minLength, maxLength })` is declared. The UI never sends such a
+  request; unknown keys, enums, number bounds and array sizes are still
+  rejected, and authorization is unaffected. Worst case is an empty-titled
+  record or a 500 on that one request. Platform bug, not fixed by the plugin;
+  the matching unit assertions are skipped on that target only.
+- Co-occurrence rules keyed on `srcuser` cannot match 4.x `su` events: the 4.x
+  decoder does not populate the field. The same rule works on 5.0.
+- The critical severity band and real notification transports (Slack, Teams,
+  email) are not yet exercised end to end in the lab; delivery is proven
+  against a local receiver.
+- A rule that matched but acted on nothing still reads "Never" under Last
+  fired, and an entity-group edit needs the rule disabled first.
+
+See [[Release-Notes-3.0#known-issues]].
