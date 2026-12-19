@@ -22,14 +22,20 @@ ARG WAZUH_VERSION
 ARG OSD_VERSION
 ARG PLUGIN_VERSION
 ARG RELEASE_BASE=https://github.com/xrisbarney/Wazuh-alert-manager/releases/download
+# Owner of the staged files: the user the base image builds as. 4.x images
+# build as uid 1000; 5.0 images start as root and drop privileges in their
+# entrypoint, so the publish workflow passes 0 for them.
+ARG PLUGIN_UID=1000
+ARG PLUGIN_GID=1000
 
-ADD --chown=1000:1000 ${RELEASE_BASE}/v${PLUGIN_VERSION}/wazuhAlertManager-${OSD_VERSION}.zip /tmp/wazuhAlertManager-${OSD_VERSION}.zip
-ADD --chown=1000:1000 ${RELEASE_BASE}/v${PLUGIN_VERSION}/wazuhAlertManager-${OSD_VERSION}.zip.sha256 /tmp/wazuhAlertManager-${OSD_VERSION}.zip.sha256
+ADD --chown=${PLUGIN_UID}:${PLUGIN_GID} ${RELEASE_BASE}/v${PLUGIN_VERSION}/wazuhAlertManager-${OSD_VERSION}.zip /tmp/wazuhAlertManager-${OSD_VERSION}.zip
+ADD --chown=${PLUGIN_UID}:${PLUGIN_GID} ${RELEASE_BASE}/v${PLUGIN_VERSION}/wazuhAlertManager-${OSD_VERSION}.zip.sha256 /tmp/wazuhAlertManager-${OSD_VERSION}.zip.sha256
 
 RUN cd /tmp \
  && sha256sum -c wazuhAlertManager-${OSD_VERSION}.zip.sha256 \
+ && allow=""; if [ "$(id -u)" = "0" ]; then allow="--allow-root"; fi \
  && /usr/share/wazuh-dashboard/bin/opensearch-dashboards-plugin install \
-      file:///tmp/wazuhAlertManager-${OSD_VERSION}.zip \
+      file:///tmp/wazuhAlertManager-${OSD_VERSION}.zip ${allow} \
  && rm -f /tmp/wazuhAlertManager-${OSD_VERSION}.zip /tmp/wazuhAlertManager-${OSD_VERSION}.zip.sha256
 
 LABEL org.opencontainers.image.title="Wazuh dashboard with Wazuh Alert Manager" \

@@ -249,3 +249,15 @@ jobs:
             dist/*.sha256
             install.sh
             install.sh.sha256
+
+  images:
+    name: Publish dashboard images
+    needs: release
+    # Stable tags only: a pre-release must not move the floating :<wazuh> tags.
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish-images.yml
+    with:
+      plugin_version: ${{ github.ref_name }}
