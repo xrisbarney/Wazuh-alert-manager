@@ -14,6 +14,17 @@ Rules are evaluated in this order:
 
 Rule editing, preview, activation, rollback, deletion, queue settings, and dead-letter mutations require the effective Wazuh/OpenSearch Security `all_access` role. Everyone else sees the page read-only, with the callout **Automation rules are read only for your role**. SSO, LDAP, or organizational-unit names are not authorization inputs by themselves; configure the mapped Wazuh user roles as described in the [Wazuh user administration documentation](https://documentation.wazuh.com/current/user-manual/user-administration/index.html). The installer-created roles (`wazuh_alert_manager_store` on Wazuh 5.0, `wazuh_alert_manager_native_read` and `wazuh_alert_manager_notify` on both lines) grant index and delivery access only; they do not make a user an automation administrator.
 
+## Before you start
+
+| Need | Why | Where |
+|------|-----|-------|
+| Plugin administrator (`all_access`) | Creates, previews, enables and rolls back rules; everyone else reads them. | [[Installation#role-grants]] |
+| Task lists (optional) | The **Apply task list** action on a created case needs a task list defined first. | [[User Guide#task-lists|User-Guide#task-lists]] |
+| Notification channels (optional) | The **Notify** action needs channel ids from **Settings > Workflow > Notifications**. | [[Notifications]] |
+| Asset entries (optional) | The **Asset criticality** match condition compares against the entries under **Settings > Intelligence > Assets**. | [[Assets]] |
+| Enrichment sources (optional) | The **Indicator verdict** match condition needs at least one enabled source. | [[Enrichment]] |
+| Source-side severity floor | `wazuh_alert_manager.sync.minSeverityLabel` (5.0) / `sync.minRuleLevel` (4.x) drops records before any rule sees them. | [[Architecture#configuration-keys-opensearch_dashboardsyml]] |
+
 ## The rule editor
 
 **New rule** (tooltip *Create a disabled draft rule*) opens the editor flyout. It has the tabs **1. Basics**, **2. Match**, **3. Trigger**, **4. Actions**, **5. Safety**, **History** (saved rules only) and **6. Preview**; the footer offers **Cancel**, **Back**, **Next** and the final **Save draft** / **Save and enable** / **Save changes**. The badge beside the title reads **Draft** or **Enabled**.

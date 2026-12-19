@@ -7,6 +7,15 @@ The plugin knows two things about the host behind a finding (Wazuh 5.0) or an al
 
 Both work the same way on Wazuh 4.x and Wazuh 5.0; the differences (where agent groups come from, agent labels, the SCA chip and the deep links) are called out below.
 
+## Before you start
+
+| Need | Why | Where |
+|------|-----|-------|
+| Plugin administrator (`all_access`) | Only administrators can add, edit or delete asset entries; everyone else reads them. | [[Installation#role-grants]] |
+| `wazuh_alert_manager_native_read` on the dashboard's service identity | The asset context chips read `wazuh-states-*` live; without the role the row shows **Not available**. The installer grants it. | [[Installation#role-grants]] |
+| The dashboard's own `wazuhCore` plugin (Wazuh 4.x only) | Agent group entries on 4.x are resolved through the Wazuh server API; it is present on every Wazuh Dashboard and needs no setup. | [[Installation#wazuh-4x-specifics]] |
+| Enrichment (optional) | Indicator verdicts sit beside the asset chips in the same flyout rail. | [[Enrichment]] |
+
 ## Asset context chips
 
 ### Where they appear
