@@ -8,11 +8,20 @@ name: Publish dashboard images
 #   ghcr.io/<owner>/wazuh-dashboard-alert-manager:<wazuh version>
 #   ghcr.io/<owner>/wazuh-dashboard-alert-manager:<wazuh version>-wam<plugin version>
 #
-# Runs when a release is published, or on demand for a chosen release tag.
+# Runs on demand for a chosen release tag, and is called by the release
+# workflow after a stable (non-pre-release) tag publishes. A release created
+# with GITHUB_TOKEN does not fire the `release` event, so the call is the path
+# that actually runs after a tag; the event trigger stays for manual releases.
 
 on:
   release:
     types: [published]
+  workflow_call:
+    inputs:
+      plugin_version:
+        description: "Plugin release to package, without the leading v"
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       plugin_version:
@@ -37,7 +46,7 @@ jobs:
     # The floating `:<wazuh version>` tag tracks the latest STABLE release, so a
     # GitHub pre-release (v3.0.0-rc.1) must never republish these images; build
     # one on demand with workflow_dispatch if a pre-release image is wanted.
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false }}
+    if: ${{ github.event_name != 'release' || github.event.release.prerelease == false }}
     runs-on: ubuntu-latest
     outputs:
       plugin_version: ${{ steps.resolve.outputs.plugin_version }}
@@ -48,8 +57,8 @@ jobs:
         id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUT_PLUGIN_VERSION: ${{ github.event.inputs.plugin_version }}
-          INPUT_ONLY: ${{ github.event.inputs.only_wazuh_version }}
+          INPUT_PLUGIN_VERSION: ${{ inputs.plugin_version }}
+          INPUT_ONLY: ${{ inputs.only_wazuh_version }}
           EVENT_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
@@ -65,7 +74,8 @@ jobs:
           matrix="$(jq -c --arg only "$INPUT_ONLY" '
             [ .[] | select(.prerelease != true)
                   | select($only == "" or .wazuhVersion == $only)
-                  | {wazuh: .wazuhVersion, osd: .osdVersion} ]' supported-wazuh-versions.json)"
+                  | {wazuh: .wazuhVersion, osd: .osdVersion,
+                     uid: (if (.wazuhVersion | startswith("5.")) then 0 else 1000 end)} ]' supported-wazuh-versions.json)"
           echo "matrix=$matrix"
           echo "plugin_version=$version" >> "$GITHUB_OUTPUT"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
@@ -99,6 +109,8 @@ jobs:
             WAZUH_VERSION=${{ matrix.target.wazuh }}
             OSD_VERSION=${{ matrix.target.osd }}
             PLUGIN_VERSION=${{ needs.plan.outputs.plugin_version }}
+            PLUGIN_UID=${{ matrix.target.uid }}
+            PLUGIN_GID=${{ matrix.target.uid }}
           tags: |
             ${{ env.IMAGE }}:${{ matrix.target.wazuh }}
             ${{ env.IMAGE }}:${{ matrix.target.wazuh }}-wam${{ needs.plan.outputs.plugin_version }}
@@ -106,6 +118,6 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
       - name: Verify the plugin is installed in the pushed image
         run: |
-          docker run --rm --entrypoint /usr/share/wazuh-dashboard/bin/opensearch-dashboards-plugin \
-            "${IMAGE}:${{ matrix.target.wazuh }}" list | tee plugins.txt
+          docker run --rm --entrypoint sh "${IMAGE}:${{ matrix.target.wazuh }}" -c \
+            'allow=""; [ "$(id -u)" = 0 ] && allow=--allow-root; /usr/share/wazuh-dashboard/bin/opensearch-dashboards-plugin list $allow' | tee plugins.txt
           grep -q '^wazuhAlertManager@' plugins.txt
