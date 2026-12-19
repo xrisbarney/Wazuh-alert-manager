@@ -410,7 +410,7 @@ list is echoed to administrators as **Currently allowed hosts:** at the top of
 
 The danger callout on **Settings > Intelligence > Enrichment**,
 **Settings > Workflow > Notifications** and **Settings > Intelligence > AI
-analysis** means `WAZUH_ALERT_MANAGER_ENCRYPTION_KEY` (32+ characters) is not
+analysis** means `WAZUH_ALERT_MANAGER_ENCRYPTION_KEY` (32+ characters) is not How to set it (systemd drop-in or container env): [[Installation#environment-variables-on-the-dashboard-service]].
 set on the dashboard service. No API key or webhook secret can be saved until
 it is. If the key was rotated after a secret was saved, key-bearing sources
 error individually (`<source>: error` badge) while key-less sources still
