@@ -96,7 +96,7 @@ dashboard refuses to load it:
 | Wazuh release(s) | OpenSearch Dashboards | Artifact | Native source the build reads |
 |------------------|-----------------------|----------|-------------------------------|
 | 5.0.0 | 3.6.0 | `wazuhAlertManager-3.6.0.zip` | `wazuh-findings-v5-*` data streams |
-| 4.14.11 | 2.19.7 | `wazuhAlertManager-2.19.7.zip` (see known issue below) | `wazuh-alerts-*` indices |
+| 4.14.11–4.14.12 | 2.19.7 | `wazuhAlertManager-2.19.7.zip` (see known issue below) | `wazuh-alerts-*` indices |
 | 4.14.8–4.14.10 | 2.19.6 | `wazuhAlertManager-2.19.6.zip` | `wazuh-alerts-*` indices |
 | 4.14.5–4.14.7 | 2.19.5 | `wazuhAlertManager-2.19.5.zip` | `wazuh-alerts-*` indices |
 | 4.14.2–4.14.4 | 2.19.4 | `wazuhAlertManager-2.19.4.zip` | `wazuh-alerts-*` indices |
@@ -123,8 +123,8 @@ available. Pin the version you want with `--version <version>`. Without
 `--version` the installer selects the latest **stable** release; GitHub
 pre-releases are installed only when named explicitly.
 
-**Known issue on Wazuh 4.14.11 (OpenSearch Dashboards 2.19.7).** On Wazuh
-4.14.11 (OpenSearch Dashboards 2.19.7) the dashboard's own `@osd/config-schema`
+**Known issue on Wazuh 4.14.11 and 4.14.12 (OpenSearch Dashboards 2.19.7).** On those
+releases the dashboard's own `@osd/config-schema`
 does not enforce bounded-string request checks, so a hand-crafted API request
 can pass an empty string or a non-string where a `string({ minLength, maxLength })`
 is declared. The UI never sends such a request; unknown keys, enums, number

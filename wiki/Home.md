@@ -10,7 +10,7 @@ On the Wazuh Dashboard host, then restart the dashboard:
 curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash
 ```
 
-It picks the artifact for your exact dashboard version (Wazuh 4.12–4.14.11 or 5.0.0), verifies its SHA-256, backs up the current plugin and rolls back on failure. Container? Use the prebuilt image (`ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:<wazuh version>`). Details, pinning and manual steps: [[Installation]].
+It picks the artifact for your exact dashboard version (Wazuh 4.12–4.14.12 or 5.0.0), verifies its SHA-256, backs up the current plugin and rolls back on failure. Container? Use the prebuilt image (`ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:<wazuh version>`). Details, pinning and manual steps: [[Installation]].
 
 **One plugin for Wazuh 4.12–4.14 and Wazuh 5.0.** Wazuh Alert Manager is an (unofficial) OpenSearch Dashboards plugin that turns Wazuh alerts (4.x) or findings (5.0) into a working SOC workbench: triage with a real lifecycle, group records into investigative cases, automate the routine handling, enforce SLAs, enrich indicators, notify your channels, and report on what the team is doing.
 
@@ -71,7 +71,7 @@ Which family a build reads is decided by the build target; `wazuh_alert_manager.
 | Wazuh release(s) | OpenSearch Dashboards | Plugin build |
 |------------------|-----------------------|--------------|
 | 5.0.0 | 3.6.0 | `wazuhAlertManager-3.6.0.zip` |
-| 4.14.11 | 2.19.7 | `wazuhAlertManager-2.19.7.zip` (see known issue below) |
+| 4.14.11–4.14.12 | 2.19.7 | `wazuhAlertManager-2.19.7.zip` (see known issue below) |
 | 4.14.8–4.14.10 | 2.19.6 | `wazuhAlertManager-2.19.6.zip` |
 | 4.14.5–4.14.7 | 2.19.5 | `wazuhAlertManager-2.19.5.zip` |
 | 4.14.2–4.14.4 | 2.19.4 | `wazuhAlertManager-2.19.4.zip` |
@@ -87,7 +87,7 @@ curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/dow
 
 Or download the zip matching the exact dashboard version from the **[Releases page](https://github.com/xrisbarney/Wazuh-alert-manager/releases)**. The source code is identical across builds, but each ZIP is compiled and stamped for one exact OSD version and one Wazuh line: the 3.6.0 build reads the `wazuh-findings-v5-*` data streams, the 2.19.x builds read `wazuh-alerts-*`. See [[Installation]].
 
-> **Known issue on Wazuh 4.14.11 (OpenSearch Dashboards 2.19.7).** The dashboard's own `@osd/config-schema` does not enforce bounded-string request checks, so a hand-crafted API request can pass an empty string or a non-string where a `string({ minLength, maxLength })` is declared. The UI never sends such a request; unknown keys, enums, number bounds and array sizes are still rejected, and authorization is unaffected. Worst case is an empty-titled record or a 500 on that one request. Platform bug, not fixed by the plugin; the matching unit assertions are skipped on that target only.
+> **Known issue on Wazuh 4.14.11 and 4.14.12 (OpenSearch Dashboards 2.19.7).** The dashboard's own `@osd/config-schema` does not enforce bounded-string request checks, so a hand-crafted API request can pass an empty string or a non-string where a `string({ minLength, maxLength })` is declared. The UI never sends such a request; unknown keys, enums, number bounds and array sizes are still rejected, and authorization is unaffected. Worst case is an empty-titled record or a 500 on that one request. Platform bug, not fixed by the plugin; the matching unit assertions are skipped on that target only.
 
 Running the dashboard as a container? Each release in the table also has a prebuilt image, `ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:<wazuh version>`, which is the official `wazuh/wazuh-dashboard` image with the matching plugin preinstalled. See [[Installation#container-deployments-docker--kubernetes]].
 

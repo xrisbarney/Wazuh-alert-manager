@@ -73,7 +73,7 @@ see [`docs/`](./docs/) and the wiki for the full reference.
 
 ## Known issues
 
-- On Wazuh 4.14.11 (OpenSearch Dashboards 2.19.7) the dashboard's own
+- On Wazuh 4.14.11 and 4.14.12 (OpenSearch Dashboards 2.19.7) the dashboard's own
   `@osd/config-schema` does not enforce bounded-string request checks, so a
   hand-crafted API request can pass an empty string or a non-string where a
   `string({ minLength, maxLength })` is declared. The UI never sends such a

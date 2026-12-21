@@ -33,7 +33,7 @@ in README.md) - the plugin zip `COPY`'d into the image must match the
 | 4.14.2–4.14.4 | 2.19.4 | `wazuhAlertManager-2.19.4.zip` | `v4.14.4` |
 | 4.14.5–4.14.7 | 2.19.5 | `wazuhAlertManager-2.19.5.zip` | `v4.14.7` |
 | 4.14.8–4.14.10 | 2.19.6 | `wazuhAlertManager-2.19.6.zip` | `v4.14.10`; browser-tested on 4.14.9 (4.14.10 ships the same OSD 2.19.6) |
-| 4.14.11 | 2.19.7 | `wazuhAlertManager-2.19.7.zip` | `v4.14.11`; new OSD target added 2026-11-30 |
+| 4.14.11–4.14.12 | 2.19.7 | `wazuhAlertManager-2.19.7.zip` | `v4.14.12`; OSD 2.19.7 target added 2026-11-30, 4.14.12 (same OSD) added 2026-12-21 |
 | 5.0.0 | 3.6.0 | `wazuhAlertManager-3.6.0.zip` | `v5.0.0`; GA 2026-12-15, same OSD 3.6.0 as rc2; exercised on a live 5.0 stack during the release candidates |
 
 One plugin, one source tree, one plugin id, one set of `*-v2-*` stores: the

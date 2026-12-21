@@ -19,8 +19,8 @@ SHA-256, backs up the current plugin and rolls back if anything fails. Open
 - Container? Use the prebuilt image — see [deployment](./docs/deployment.md).
 - Pin a version, verify the installer first, or install by hand —
   [installation](./docs/installation.md).
-- Supported: **Wazuh 4.12.0 – 4.14.11** and **Wazuh 5.0.0**
-  ([matrix](./SUPPORTED_VERSIONS.md)). Wazuh 4.14.11 has a platform-side
+- Supported: **Wazuh 4.12.0 – 4.14.12** and **Wazuh 5.0.0**
+  ([matrix](./SUPPORTED_VERSIONS.md)). Wazuh 4.14.11 and 4.14.12 have a platform-side
   validation quirk — see the [release notes](./RELEASE_NOTES_v3.0.0.md#known-issues).
 
 [![Latest release](https://img.shields.io/github/v/release/xrisbarney/Wazuh-alert-manager?sort=semver)](https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest)

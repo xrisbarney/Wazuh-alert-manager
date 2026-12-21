@@ -228,9 +228,9 @@ The full definitions, bounds and payload fields are in [[Reporting#sla-targets]]
 
 Policy body for `PUT`: `targets.{critical|high|medium|low}.{resolveMinutes,assignMinutes}` (1-525600) and `escalations[]` with `id`, `name`, `target` (`alert` | `case`), `thresholdPercent` (1-100), `condition` (`unassigned` | `untouched` | `any`), `actions.{assignTo,raiseSeverity,comment,notify[]}` and `enabled`.
 
-## Known issue (Wazuh 4.14.11 only)
+## Known issue (Wazuh 4.14.11 and 4.14.12 only)
 
-The `PUT /sla/policy` body declares bounded strings (escalation id, name, assign-to, comment, channel ids). On Wazuh 4.14.11 (OpenSearch Dashboards 2.19.7) the dashboard's own `@osd/config-schema` does not enforce bounded-string request checks, so a hand-crafted API request can pass an empty string or a non-string where a `string({ minLength, maxLength })` is declared. The UI never sends such a request; unknown keys, enums, number bounds and array sizes are still rejected, and authorization is unaffected. Worst case is an empty-titled record or a 500 on that one request. Platform bug, not fixed by the plugin; the matching unit assertions are skipped on that target only. The plugin's own id check (`^[a-z0-9][a-z0-9_-]{0,63}$`) still applies on every target.
+The `PUT /sla/policy` body declares bounded strings (escalation id, name, assign-to, comment, channel ids). On Wazuh 4.14.11 and 4.14.12 (OpenSearch Dashboards 2.19.7) the dashboard's own `@osd/config-schema` does not enforce bounded-string request checks, so a hand-crafted API request can pass an empty string or a non-string where a `string({ minLength, maxLength })` is declared. The UI never sends such a request; unknown keys, enums, number bounds and array sizes are still rejected, and authorization is unaffected. Worst case is an empty-titled record or a 500 on that one request. Platform bug, not fixed by the plugin; the matching unit assertions are skipped on that target only. The plugin's own id check (`^[a-z0-9][a-z0-9_-]{0,63}$`) still applies on every target.
 
 ## Limits worth knowing
 

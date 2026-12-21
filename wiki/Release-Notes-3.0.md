@@ -19,7 +19,7 @@ release; its notes are on [[Release Notes 2.0.3 (historical)|Release-Notes-2.0]]
 | 4.14.2–4.14.4 | 2.19.4 | `wazuhAlertManager-2.19.4.zip` |
 | 4.14.5–4.14.7 | 2.19.5 | `wazuhAlertManager-2.19.5.zip` |
 | 4.14.8–4.14.10 | 2.19.6 | `wazuhAlertManager-2.19.6.zip` |
-| 4.14.11 | 2.19.7 | `wazuhAlertManager-2.19.7.zip` (see [Known issues](#known-issues)) |
+| 4.14.11–4.14.12 | 2.19.7 | `wazuhAlertManager-2.19.7.zip` (see [Known issues](#known-issues)) |
 | 5.0.0 | 3.6.0 | `wazuhAlertManager-3.6.0.zip` |
 
 **Wazuh 5.0 is supported.** The artifact is built against the 5.0.0 GA
@@ -111,7 +111,7 @@ path; see [[Architecture]] and the repository `docs/` folder for the full refere
 
 ## Known issues
 
-- On Wazuh 4.14.11 (OpenSearch Dashboards 2.19.7) the dashboard's own
+- On Wazuh 4.14.11 and 4.14.12 (OpenSearch Dashboards 2.19.7) the dashboard's own
   `@osd/config-schema` does not enforce bounded-string request checks, so a
   hand-crafted API request can pass an empty string or a non-string where a
   `string({ minLength, maxLength })` is declared. The UI never sends such a

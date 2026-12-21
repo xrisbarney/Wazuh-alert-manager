@@ -18,7 +18,7 @@ The same source tree is compiled once per exact OpenSearch Dashboards version. E
 | Family | Wazuh | OpenSearch Dashboards | Native source (read-only) | Physical index behind a hit | Severity model | Underlying evidence |
 |---|---|---|---|---|---|---|
 | `wazuh5_findings` | 5.0.0 | 3.6.0 | `wazuh-findings-v5-*` data streams | `.ds-wazuh-findings-v5-<category>-000001` | label in `wazuh.rule.level` (`informational`, `low`, `medium`, `high`, `critical`) | the finding's `event.index` / `event.doc_id` in a `wazuh-events-v5-*` stream, read on demand |
-| `wazuh4_alerts` | 4.12.0–4.14.11 | 2.19.1–2.19.7 | `wazuh-alerts-*` indices | `wazuh-alerts-4.x-2026.12.19` | numeric `rule.level` 0–16 | the alert itself (`full_log`) |
+| `wazuh4_alerts` | 4.12.0–4.14.12 | 2.19.1–2.19.7 | `wazuh-alerts-*` indices | `wazuh-alerts-4.x-2026.12.19` | numeric `rule.level` 0–16 | the alert itself (`full_log`) |
 
 The build target also sets the vocabulary of the browser app: a 5.0 build labels the first Workbench tab **Findings** and the queue **Finding queue**; a 4.x build labels them **Alerts** and **Alert queue**. Routes, field names and plugin index names are identical on both lines.
 
@@ -242,7 +242,7 @@ Plugin archives are compiled separately because the OpenSearch Dashboards versio
 | Wazuh | OpenSearch Dashboards | Build target |
 |---|---|---|
 | 5.0.0 | 3.6.0 | Wazuh 5.0 (`wazuh5_findings`) |
-| 4.14.11 | 2.19.7 (see the known issue below) | Wazuh 4.x (`wazuh4_alerts`) |
+| 4.14.11–4.14.12 | 2.19.7 (see the known issue below) | Wazuh 4.x (`wazuh4_alerts`) |
 | 4.14.8–4.14.10 | 2.19.6 | Wazuh 4.x |
 | 4.14.5–4.14.7 | 2.19.5 | Wazuh 4.x |
 | 4.14.2–4.14.4 | 2.19.4 | Wazuh 4.x |
@@ -252,6 +252,6 @@ Plugin archives are compiled separately because the OpenSearch Dashboards versio
 
 The artifact is named `wazuhAlertManager-<OSD version>.zip`, and the one-line installer selects it from the running dashboard's exact OSD version (3.6.0 is the Wazuh 5.0 build; 2.19.1 through 2.19.7 are Wazuh 4.x builds). The **source code is identical** across builds, but every ZIP is compiled inside a matching official Wazuh Dashboard source tree and receives that target's exact version stamp and target Wazuh release rather than being relabelled after the fact. See [[Installation#supported-versions]] for the patch-level mapping.
 
-**Known issue on Wazuh 4.14.11 (OpenSearch Dashboards 2.19.7):** the dashboard's own `@osd/config-schema` does not enforce bounded-string request checks, so a hand-crafted API request can pass an empty string or a non-string where a `string({ minLength, maxLength })` is declared. The UI never sends such a request; unknown keys, enums, number bounds and array sizes are still rejected, and authorization is unaffected. Worst case is an empty-titled record or a 500 on that one request. Platform bug, not fixed by the plugin; the matching unit assertions are skipped on that target only.
+**Known issue on Wazuh 4.14.11 and 4.14.12 (OpenSearch Dashboards 2.19.7):** the dashboard's own `@osd/config-schema` does not enforce bounded-string request checks, so a hand-crafted API request can pass an empty string or a non-string where a `string({ minLength, maxLength })` is declared. The UI never sends such a request; unknown keys, enums, number bounds and array sizes are still rejected, and authorization is unaffected. Worst case is an empty-titled record or a 500 on that one request. Platform bug, not fixed by the plugin; the matching unit assertions are skipped on that target only.
 
 Install the matching archive on every OpenSearch Dashboards node that can serve users. Nothing is installed on Wazuh agents, and a manager-only or indexer-only node does not need the dashboard plugin. See [[Installation]].

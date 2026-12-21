@@ -1,7 +1,7 @@
 # Troubleshooting
 
 Organised by symptom. Wazuh Alert Manager 3.0.0 is one plugin for Wazuh 5.0
-(OpenSearch Dashboards 3.6.0) and Wazuh 4.12.0-4.14.11 (OpenSearch Dashboards
+(OpenSearch Dashboards 3.6.0) and Wazuh 4.12.0-4.14.12 (OpenSearch Dashboards
 2.19.1-2.19.7); where the two lines behave differently each section carries an
 **On Wazuh 5.0** / **On Wazuh 4.x** pair. The first place to look for almost
 everything below is **Settings > Data > Storage & lifecycle** (source status,
@@ -661,7 +661,7 @@ failed migration; repair the failed provisioning or migration step instead.
 
 ## Known issues
 
-- On Wazuh 4.14.11 (OpenSearch Dashboards 2.19.7) the dashboard's own
+- On Wazuh 4.14.11 and 4.14.12 (OpenSearch Dashboards 2.19.7) the dashboard's own
   `@osd/config-schema` does not enforce bounded-string request checks, so a
   hand-crafted API request can pass an empty string or a non-string where a
   `string({ minLength, maxLength })` is declared. The UI never sends such a
