@@ -200,7 +200,7 @@ released`) and are available as `PUT` / `DELETE
 **Storage & lifecycle** shows the totals in the callout **Evidence state:
 `N` held · `N` archived · `N` purged stubs**.
 
-Known issue on one 4.x target: on Wazuh 4.14.11 (OpenSearch Dashboards 2.19.7)
+Known issue on one OpenSearch Dashboards version: on Wazuh 4.14.11 and 4.14.12 (OpenSearch Dashboards 2.19.7)
 the dashboard's own `@osd/config-schema` does not enforce bounded-string
 request checks, so a hand-crafted API request can pass an empty string or a
 non-string where a `string({ minLength, maxLength })` is declared. The UI never

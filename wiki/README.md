@@ -2,7 +2,7 @@
 
 These Markdown files are the source for the project's GitHub **Wiki**. They are kept in the main repo for review; the wiki itself lives in a separate `*.wiki.git` repository.
 
-The wiki documents plugin **3.0.0**: one plugin for **Wazuh 5.0** (OpenSearch Dashboards 3.6.0) and **Wazuh 4.12.0–4.14.11** (OpenSearch Dashboards 2.19.1–2.19.7). Every page reads for both lines; where they differ, a page shows **On Wazuh 5.0** / **On Wazuh 4.x** side by side (findings in `wazuh-findings-v5-*` data streams versus alerts in `wazuh-alerts-*` indices, label severities versus numeric `rule.level`, UUID versus numeric rule ids, and so on). Readers of the 2.0 line are pointed to the `2.0` branch at the top of `Home.md` and `Installation.md`.
+The wiki documents plugin **3.0.0**: one plugin for **Wazuh 5.0** (OpenSearch Dashboards 3.6.0) and **Wazuh 4.12.0–4.14.12** (OpenSearch Dashboards 2.19.1–2.19.7). Every page reads for both lines; where they differ, a page shows **On Wazuh 5.0** / **On Wazuh 4.x** side by side (findings in `wazuh-findings-v5-*` data streams versus alerts in `wazuh-alerts-*` indices, label severities versus numeric `rule.level`, UUID versus numeric rule ids, and so on). Readers of the 2.0 line are pointed to the `2.0` branch at the top of `Home.md` and `Installation.md`.
 
 ## Pages
 

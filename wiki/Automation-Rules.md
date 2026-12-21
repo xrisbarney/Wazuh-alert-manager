@@ -417,7 +417,7 @@ See [[Troubleshooting]] for queue and rule diagnostics and [[Security Model]] fo
 - **Duplicate rule names are accepted.** Two drafts can carry the same name; the list distinguishes them by revision and owner.
 - **Any Minimum level excludes `informational` findings on Wazuh 5.0**, because the label has no numeric band; leave the field empty to include them.
 - **The Allowed statuses help text overstates the default.** With nothing ticked, **Set status** applies to Open records only.
-- On Wazuh 4.14.11 (OpenSearch Dashboards 2.19.7) the dashboard's own `@osd/config-schema` does not enforce bounded-string request checks, so a hand-crafted API request can pass an empty string or a non-string where a `string({ minLength, maxLength })` is declared. The UI never sends such a request; unknown keys, enums, number bounds and array sizes are still rejected, and authorization is unaffected. Worst case is an empty-titled record or a 500 on that one request. Platform bug, not fixed by the plugin; the matching unit assertions are skipped on that target only.
+- On Wazuh 4.14.11 and 4.14.12 (OpenSearch Dashboards 2.19.7) the dashboard's own `@osd/config-schema` does not enforce bounded-string request checks, so a hand-crafted API request can pass an empty string or a non-string where a `string({ minLength, maxLength })` is declared. The UI never sends such a request; unknown keys, enums, number bounds and array sizes are still rejected, and authorization is unaffected. Worst case is an empty-titled record or a 500 on that one request. Platform bug, not fixed by the plugin; the matching unit assertions are skipped on that target only.
 
 ## Operational checklist
 

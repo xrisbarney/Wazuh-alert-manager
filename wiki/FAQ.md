@@ -8,7 +8,7 @@ Short answers for operators of plugin 3.0 on Wazuh 5.0 or Wazuh 4.x. Each answer
 No. It is an unofficial community plugin, not produced or endorsed by Wazuh Inc.
 
 **Which versions are supported?**
-Wazuh 5.0.0 (OpenSearch Dashboards 3.6.0) and Wazuh 4.12.0 through 4.14.11 (OpenSearch Dashboards 2.19.1 through 2.19.7). One plugin serves both lines; the installer picks the ZIP for your exact dashboard version, because the dashboard refuses a plugin whose target version differs. See [[Installation#supported-versions]]. If you need the 2.0 line, 2.0.4 is its last release and stays available.
+Wazuh 5.0.0 (OpenSearch Dashboards 3.6.0) and Wazuh 4.12.0 through 4.14.12 (OpenSearch Dashboards 2.19.1 through 2.19.7). One plugin serves both lines; the installer picks the ZIP for your exact dashboard version, because the dashboard refuses a plugin whose target version differs. See [[Installation#supported-versions]]. If you need the 2.0 line, 2.0.4 is its last release and stays available.
 
 **Does it modify my Wazuh data?**
 No. It reads one native family and writes only to its own `wazuh-alert-status-v2-*` and `wazuh-alert-manager-v2-*` indices.
@@ -57,8 +57,8 @@ Each is ignored by the other line's build. Both are yml-only; the **Background s
 2. The `wazuh_alert_manager_native_read` role on the dashboard user and on analysts, for asset chips and the local CTI catalog.
 See [[Installation#wazuh-50-specifics]].
 
-**Is there a known issue on 4.14.11?**
-Yes, one, on Wazuh 4.14.11 (OpenSearch Dashboards 2.19.7) only: On Wazuh 4.14.11 (OpenSearch Dashboards 2.19.7) the dashboard's own `@osd/config-schema` does not enforce bounded-string request checks, so a hand-crafted API request can pass an empty string or a non-string where a `string({ minLength, maxLength })` is declared. The UI never sends such a request; unknown keys, enums, number bounds and array sizes are still rejected, and authorization is unaffected. Worst case is an empty-titled record or a 500 on that one request. Platform bug, not fixed by the plugin; the matching unit assertions are skipped on that target only. See [[Release Notes 3.0|Release-Notes-3.0]].
+**Is there a known issue on 4.14.11 or 4.14.12?**
+Yes, one, on Wazuh 4.14.11 and 4.14.12 (OpenSearch Dashboards 2.19.7) only: On Wazuh 4.14.11 and 4.14.12 (OpenSearch Dashboards 2.19.7) the dashboard's own `@osd/config-schema` does not enforce bounded-string request checks, so a hand-crafted API request can pass an empty string or a non-string where a `string({ minLength, maxLength })` is declared. The UI never sends such a request; unknown keys, enums, number bounds and array sizes are still rejected, and authorization is unaffected. Worst case is an empty-titled record or a 500 on that one request. Platform bug, not fixed by the plugin; the matching unit assertions are skipped on that target only. See [[Release Notes 3.0|Release-Notes-3.0]].
 
 ## Features
 

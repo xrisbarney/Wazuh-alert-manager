@@ -187,8 +187,8 @@ All under `/api/wazuh_alert_manager`:
 - No criticality on cases, case rows, reports or notifications; no sort by criticality; no tag- or group-based rule match (rules use the floor only).
 - No SCA data of any kind on Wazuh 4.x beyond the Configuration Assessment link; no agent labels on Wazuh 5.0.
 
-## Known issue on Wazuh 4.14.11
+## Known issue on Wazuh 4.14.11 and 4.14.12
 
-On Wazuh 4.14.11 (OpenSearch Dashboards 2.19.7) the dashboard's own `@osd/config-schema` does not enforce bounded-string request checks, so a hand-crafted API request can pass an empty string or a non-string where a `string({ minLength, maxLength })` is declared. The UI never sends such a request; unknown keys, enums, number bounds and array sizes are still rejected, and authorization is unaffected. Worst case is an empty-titled record or a 500 on that one request. Platform bug, not fixed by the plugin; the matching unit assertions are skipped on that target only.
+On Wazuh 4.14.11 and 4.14.12 (OpenSearch Dashboards 2.19.7) the dashboard's own `@osd/config-schema` does not enforce bounded-string request checks, so a hand-crafted API request can pass an empty string or a non-string where a `string({ minLength, maxLength })` is declared. The UI never sends such a request; unknown keys, enums, number bounds and array sizes are still rejected, and authorization is unaffected. Worst case is an empty-titled record or a 500 on that one request. Platform bug, not fixed by the plugin; the matching unit assertions are skipped on that target only.
 
 For this page that concerns the string fields of `PUT /assets/settings` (`id`, `match.value`, `tags`) and the `GET /assets/context` parameters; the plugin's own semantic validation of ids, values and tags still runs.
