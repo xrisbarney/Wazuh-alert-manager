@@ -24,8 +24,44 @@ export interface TrustedIdentity {
  */
 export async function trustedIdentity(
   context: RequestHandlerContext,
-  _request: OpenSearchDashboardsRequest
+  request: OpenSearchDashboardsRequest
 ): Promise<TrustedIdentity> {
+  // The central read-only guard (server/routes/read_only_guard.ts) resolves the
+  // identity before the handler runs; reuse that answer instead of asking the
+  // Security plugin a second time for the same request.
+  const known = isRequestObject(request) ? resolvedIdentities.get(request) : undefined;
+  if (known) return known;
+  return lookupIdentity(context);
+}
+
+// Keyed by the request object, so an entry lives exactly as long as its request
+// and can never leak one caller's identity into another request.
+const resolvedIdentities = new WeakMap<object, Promise<TrustedIdentity>>();
+
+function isRequestObject(request: unknown): request is object {
+  return typeof request === 'object' && request !== null;
+}
+
+/**
+ * Same as `trustedIdentity`, and additionally remembers the answer for this
+ * request object so later `trustedIdentity` calls in the same request (the
+ * route handler's own admin check or audit attribution) cost no extra
+ * `/_plugins/_security/api/account` round trip.
+ */
+export function trustedIdentityOnce(
+  context: RequestHandlerContext,
+  request: OpenSearchDashboardsRequest
+): Promise<TrustedIdentity> {
+  if (!isRequestObject(request)) return lookupIdentity(context);
+  let pending = resolvedIdentities.get(request);
+  if (!pending) {
+    pending = lookupIdentity(context);
+    resolvedIdentities.set(request, pending);
+  }
+  return pending;
+}
+
+async function lookupIdentity(context: RequestHandlerContext): Promise<TrustedIdentity> {
   try {
     const client = context.core.opensearch.client.asCurrentUser;
     const res: any = await client.transport.request({

@@ -21,19 +21,19 @@ version.
 curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash
 
 # Pinned release (recommended)
-curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash -s -- --version 3.0.0
+curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash -s -- --version 3.0.1
 
 # Supply-chain-safe: download and verify the installer first
-curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0/install.sh
-curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0/install.sh.sha256
+curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.1/install.sh
+curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.1/install.sh.sha256
 sha256sum -c install.sh.sha256
-sudo bash install.sh --version 3.0.0
+sudo bash install.sh --version 3.0.1
 
 # Pinned release, verified before running (recommended)
-curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0/install.sh
-curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0/install.sh.sha256
+curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.1/install.sh
+curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.1/install.sh.sha256
 sha256sum -c install.sh.sha256
-sudo bash install.sh --version 3.0.0
+sudo bash install.sh --version 3.0.1
 ```
 
 It also handles `--dry-run`, `--no-restart`, `--rollback`,
@@ -96,6 +96,8 @@ on that on a Wazuh-packaged dashboard.
 | `notifications.dispatcher.tickSeconds` | `5` (1–300) | Dispatcher tick. |
 | `reports.scheduler.enabled` | `true` | The scheduled-summary renderer. |
 | `reports.scheduler.tickSeconds` | `60` (15–3600) | Scheduler tick. |
+| `enrichment.auto.enabled` | `true` | Kill-switch for the automatic enrichment job on this replica. The job still does nothing until it is turned on under Settings > Enrichment. |
+| `enrichment.auto.tickSeconds` | `30` (10–3600) | Automatic enrichment tick. |
 
 The SLA policy, enrichment sources, asset criticality rules, notification
 channels and report schedules are **not** yml settings: they are edited under
@@ -158,3 +160,41 @@ degrades rather than fails: asset and enrichment chips read "no access" and the
 dispatcher records a 403 as `last_error` and leaves notifications queued.
 Every grant is read-only or delivery-only; the plugin still never writes to
 native Wazuh storage.
+
+### Access roles for people
+
+Routes read and write the plugin's stores **as the signed-in user**, so a user
+without `all_access` needs index permissions on the two plugin prefixes. The
+installer creates three roles for that and **maps nobody to them**; it prints
+the `rolesmapping` calls for your own groups. Opt out with
+`--skip-access-roles`; `--grant-roles` re-creates them.
+
+| Role | For | Index permissions (only `wazuh-alert-status-v2-*`, `wazuh-alert-manager-v2-*`) | Plugin behaviour |
+|---|---|---|---|
+| `wazuh_alert_manager_admin` | A plugin administrator who must not hold `all_access` | Read and write documents, read index metadata; cluster `cluster_composite_ops` plus the three Notifications/Alerting permissions needed to list channels and send a test, and `cluster:monitor/task/get` / `cluster:admin/tasks/cancel` so the SLA due-date recalculation can track and cancel its own task | Preset holding every plugin capability (rules, AI, enrichment, notifications, assets, SLA, task lists, report schedules, automation queue, access policy). **Not** a lifecycle manager |
+| `wazuh_alert_manager_analyst` | Analysts | Read and write documents, read index metadata; cluster `cluster_composite_ops` | Preset holding the analyst capabilities (triage and close, comments, cases, tasks, attachments, enrichment lookups, AI analysis): no administration |
+| `wazuh_alert_manager_readonly` | Managers and auditors who only read | Read documents and index metadata; cluster `cluster_composite_ops_ro` | Preset holding no capability: every state-changing request answers 403, the UI shows a **Read-only access** badge and locks its controls. Reads and exports (CSV, case report, report export) stay available |
+
+None of the three can create, delete, roll over or re-alias an index, and none
+touches native Wazuh storage. Map them **in addition to** the user's usual
+dashboard role (and `wazuh_alert_manager_native_read` for asset chips):
+
+```
+PUT _plugins/_security/api/rolesmapping/wazuh_alert_manager_readonly
+{ "backend_roles": ["<your viewer group>"] }
+```
+
+Roles add up in OpenSearch Security. The plugin refuses writes from a
+`wazuh_alert_manager_readonly` user whatever else is mapped, but the indexer
+only stays read-only for that user if no other mapped role grants write on the
+plugin prefixes (a role with write on `wazuh-*` does). An administrator
+(`all_access` or `wazuh_alert_manager_admin`) is never read-only, even when
+also mapped to the read-only role.
+
+These three roles are fixed presets. To give a group any other combination
+(for example automation rules without closing cases), create your own security
+role with the index permissions of `wazuh_alert_manager_analyst` (duplicate it
+in **Security > Roles**), map your group to it, and tick its capabilities under
+**Settings > Administration > Access**. A signed-in user whose roles match no
+preset and no role listed there works as an analyst by default; the same page
+can switch that to read-only.

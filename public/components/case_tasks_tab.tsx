@@ -21,6 +21,7 @@ import {
 import moment from 'moment';
 import { CASE_TASKS_MAX, CASE_TASK_TITLE_MAX_LENGTH, CaseTask, CaseTaskCounts, TaskList } from '../../common';
 import { AlertsApiService } from '../services/api';
+import { usePermissions } from '../permissions';
 import { formatAbsolute } from '../design';
 import { AssigneePicker } from './assignee_picker';
 
@@ -136,7 +137,10 @@ const TaskFormFields: React.FC<{
   </EuiFlexGroup>
 );
 
-export const CaseTasksTab: React.FC<Props> = ({ caseId, apiService, readOnly = false, onError, onToast, onCountsChanged }) => {
+export const CaseTasksTab: React.FC<Props> = ({ caseId, apiService, readOnly: caseClosed = false, onError, onToast, onCountsChanged }) => {
+  // Locked for a closed case (the prop) and for a viewer with the read-only role.
+  const lacksCapability = !usePermissions().can('cases.tasks');
+  const readOnly = lacksCapability || caseClosed;
   const [tasks, setTasks] = useState<CaseTask[]>([]);
   const [counts, setCounts] = useState<CaseTaskCounts>({ open: 0, done: 0 });
   const [limit, setLimit] = useState(CASE_TASKS_MAX);
@@ -327,7 +331,7 @@ export const CaseTasksTab: React.FC<Props> = ({ caseId, apiService, readOnly = f
         <EuiFlexItem grow={false}>
           <EuiText size="s" color="subdued" data-test-subj="wamCaseTasksCounts">
             {total === 0 ? 'No tasks' : `${counts.done}/${total} done`}
-            {readOnly ? ' · case is closed, tasks are read-only' : ''}
+            {caseClosed ? ' · case is closed, tasks are read-only' : lacksCapability ? ' · your role cannot change tasks' : ''}
           </EuiText>
         </EuiFlexItem>
         {!readOnly && (

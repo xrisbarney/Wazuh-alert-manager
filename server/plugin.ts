@@ -16,6 +16,8 @@ import { migrateLegacyData } from './lib/legacy_migration';
 import { migrateSavedRuleSchemas } from './lib/rule_schema_migration';
 import { ensureLifecycleSettings, startLifecycleJob } from './lib/lifecycle';
 import { ensureAutomationSettings, startAutomationWorker } from './lib/automation_queue';
+import { startAutomationReadmissionDriver } from './lib/automation_readmission';
+import { setEnrichmentAutoRuntime, startEnrichmentAutoJob } from './lib/enrichment/auto';
 import { backfillCaseUids } from './lib/case_uid_migration';
 import { migrateCaseAliases } from './lib/case_alias_migration';
 import { recoverPreparingAlertRetirements, startRetirementRecoveryJob } from './lib/alert_retirement';
@@ -34,6 +36,8 @@ export class WazuhAlertManagerPlugin
   private stopSyncJob: () => void = () => {};
   private stopLifecycleJob: () => void = () => {};
   private stopAutomationWorker: () => void = () => {};
+  private stopAutomationReadmission: () => void = () => {};
+  private stopEnrichmentAuto: () => void = () => {};
   private stopRetirementRecoveryJob: () => void = () => {};
   private stopReportScheduler: () => void = () => {};
   private stopSlaEscalation: () => void = () => {};
@@ -117,6 +121,14 @@ export class WazuhAlertManagerPlugin
           this.stopRetirementRecoveryJob = () => {};
           return;
         }
+        // Re-admission driver (v3.1): lease-based; queues rule backfills and
+        // records whose enrichment verdict arrived after ingestion. It only
+        // feeds the queue the worker above drains.
+        this.stopAutomationReadmission = startAutomationReadmissionDriver(client, this.logger);
+        if (this.stopped) {
+          this.stopAutomationReadmission();
+          this.stopAutomationReadmission = () => {};
+        }
         this.stopSyncJob = startSyncJob(client, config, this.logger, { wazuhCore });
         // Notifications (step 1.1): deep-link base for rendered payloads.
         setNotificationRuntime(config);
@@ -156,6 +168,17 @@ export class WazuhAlertManagerPlugin
             this.stopNotificationDispatcher = () => {};
           }
         }
+        // Automatic enrichment (v3.1): lease-based like the SLA scanner. The
+        // yml switch is the kill-switch; the job itself stays idle until an
+        // administrator turns it on under Settings > Enrichment.
+        setEnrichmentAutoRuntime(config);
+        if (config.enrichment?.auto?.enabled) {
+          this.stopEnrichmentAuto = startEnrichmentAutoJob(client, config, this.logger);
+          if (this.stopped) {
+            this.stopEnrichmentAuto();
+            this.stopEnrichmentAuto = () => {};
+          }
+        }
         // Historical reporting materialization is resumable and must never
         // delay live sync, lifecycle checks, or automation on startup.
         runReportingBackfill(client, this.logger).catch((e) => {
@@ -163,6 +186,10 @@ export class WazuhAlertManagerPlugin
         });
       })
       .catch((e) => {
+        this.stopEnrichmentAuto();
+        this.stopEnrichmentAuto = () => {};
+        this.stopAutomationReadmission();
+        this.stopAutomationReadmission = () => {};
         this.stopNotificationDispatcher();
         this.stopNotificationDispatcher = () => {};
         this.stopSlaEscalation();
@@ -193,6 +220,8 @@ export class WazuhAlertManagerPlugin
     this.stopped = true;
     registerActivityEmitter(null);
     registerNotificationEmitter(null);
+    this.stopEnrichmentAuto();
+    this.stopAutomationReadmission();
     this.stopNotificationDispatcher();
     this.stopSlaEscalation();
     this.stopReportScheduler();

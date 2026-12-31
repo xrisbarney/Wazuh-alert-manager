@@ -18,7 +18,7 @@ import { assertManagedWriteTarget } from '../lib/index_namespace';
 import { ATTACHMENT_ADDED_ACTION, ATTACHMENT_REMOVED_ACTION, appendActivity } from '../lib/activity';
 import { getCurrentUsername } from '../lib/opensearch';
 import { trustedIdentity } from '../lib/identity';
-import { isPluginAdmin } from '../lib/authorization';
+import { hasCapability } from '../lib/authorization';
 import { resolveCase } from '../lib/case_index_resolution';
 import { downloadResponse } from '../lib/http_download';
 
@@ -376,8 +376,8 @@ export function defineAttachmentRoutes(router: IRouter) {
         if (identity.source === 'anonymous') {
           throw httpError(403, 'A trusted identity is required to remove an attachment.');
         }
-        if (source.created_by !== identity.name && !isPluginAdmin(identity)) {
-          throw httpError(403, 'Only the attachment author or a plugin administrator can remove it.');
+        if (source.created_by !== identity.name && !(await hasCapability(context, request, 'content.moderate'))) {
+          throw httpError(403, 'Only the attachment author or a user with the "Moderate content" capability can remove it.');
         }
         await client.delete({ index: assertManagedWriteTarget(ATTACHMENTS_INDEX), id: attachmentId, refresh: 'wait_for' });
         await appendActivity(client, {

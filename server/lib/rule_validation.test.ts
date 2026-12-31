@@ -255,3 +255,39 @@ describe('notify action (step 1.4)', () => {
     expect(normalizeAndValidateRule(mergeRulePatch(current, { name: 'renamed' })).rule.actions.notify).toEqual({ channelIds: ['a', 'b'] });
   });
 });
+
+describe('enrichment verdict condition (v3.1)', () => {
+  const perAlert = (match: any) => ({
+    name: 'Malicious indicator',
+    match,
+    trigger: { type: 'per_alert' },
+    actions: { setStatus: 'in_progress' },
+    safety: { acknowledgeMatchAll: false },
+  });
+
+  test('normalizes the list, counts as a match restriction, and survives a patch that omits it', () => {
+    const result = normalizeAndValidateRule(perAlert({ enrichmentVerdicts: [' malicious ', 'malicious', 'suspicious', ''] }));
+    expect(result.errors).toEqual([]);
+    expect(result.rule.match.enrichmentVerdicts).toEqual(['malicious', 'suspicious']);
+    const renamed = normalizeAndValidateRule(mergeRulePatch(result.rule, { name: 'renamed' }));
+    expect(renamed.rule.match.enrichmentVerdicts).toEqual(['malicious', 'suspicious']);
+    const cleared = normalizeAndValidateRule(mergeRulePatch(result.rule, { match: { enrichmentVerdicts: null }, safety: { acknowledgeMatchAll: true } }));
+    expect(cleared.errors).toEqual([]);
+    expect(cleared.rule.match.enrichmentVerdicts).toBeUndefined();
+  });
+
+  test('a rule without the condition keeps its stored shape and fingerprint', () => {
+    const plain = perAlert({ ruleGroups: ['sshd'] });
+    const normalized = normalizeAndValidateRule(plain).rule;
+    expect('enrichmentVerdicts' in normalized.match).toBe(false);
+    expect(ruleDefinitionFingerprint({ ...plain, match: { ...plain.match, enrichmentVerdicts: [] } })).toBe(ruleDefinitionFingerprint(plain));
+    expect(ruleDefinitionFingerprint({ ...plain, match: { ...plain.match, enrichmentVerdicts: null } })).toBe(ruleDefinitionFingerprint(plain));
+    expect(ruleDefinitionFingerprint({ ...plain, match: { ...plain.match, enrichmentVerdicts: ['malicious'] } })).not.toBe(ruleDefinitionFingerprint(plain));
+  });
+
+  test('rejects an unknown verdict and any burst rule that carries the condition', () => {
+    expect(normalizeAndValidateRule(perAlert({ enrichmentVerdicts: ['evil'] })).errors).toContain('Enrichment verdicts must be any of malicious, suspicious, clean, unknown.');
+    const burst = normalizeAndValidateRule({ ...validRule(), match: { ruleIds: ['100'], enrichmentVerdicts: ['malicious'] } });
+    expect(burst.errors).toContain('The enrichment verdict condition is only supported by every-matching-alert triggers.');
+  });
+});

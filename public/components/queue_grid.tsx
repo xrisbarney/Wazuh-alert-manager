@@ -218,6 +218,31 @@ function removeStored(key: string): void {
   }
 }
 
+/**
+ * Grids that share a storage key on one page (the grouped alert queue mounts
+ * one grid per expanded group) follow each other's column selection and
+ * density: a write notifies every other subscriber of the key, which re-reads
+ * the stored values. Dragged widths are EUI's own state and are picked up on
+ * the next mount.
+ */
+const prefSubscribers: Record<string, Set<() => void>> = {};
+
+function subscribeGridPrefs(storageKey: string, listener: () => void): () => void {
+  const listeners = prefSubscribers[storageKey] || (prefSubscribers[storageKey] = new Set());
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function notifyGridPrefs(storageKey: string, source?: () => void): void {
+  const listeners = prefSubscribers[storageKey];
+  if (!listeners) return;
+  Array.from(listeners).forEach((listener) => {
+    if (listener !== source) listener();
+  });
+}
+
 /** The persisted sort of a grid, so a view can seed its own sort state on mount. */
 export function readGridSort(storageKey: string): QueueGridSort | null {
   const stored = readStored<any>(gridPrefKeys(storageKey).sort, null);
@@ -230,6 +255,20 @@ export function readGridSort(storageKey: string): QueueGridSort | null {
 export function readGridDensity(storageKey: string, fallback: QueueGridDensity = 'compact'): QueueGridDensity {
   const stored = readStored<any>(gridPrefKeys(storageKey).density, null);
   return QUEUE_GRID_DENSITIES.includes(stored) ? (stored as QueueGridDensity) : fallback;
+}
+
+/**
+ * The live density of a grid's storage key, for chrome rendered outside the
+ * grid that has to keep the same row height (the grouped queue's group rows).
+ */
+export function useGridDensity(storageKey: string, fallback: QueueGridDensity = 'compact'): QueueGridDensity {
+  const [density, setDensity] = useState<QueueGridDensity>(() => readGridDensity(storageKey, fallback));
+  useEffect(() => {
+    const sync = () => setDensity(readGridDensity(storageKey, fallback));
+    sync();
+    return subscribeGridPrefs(storageKey, sync);
+  }, [storageKey, fallback]);
+  return density;
 }
 
 export interface GridPrefs {
@@ -274,6 +313,23 @@ export function useGridPrefs(storageKey: string, defaults: { visibleColumns: str
   });
   const [density, setDensityState] = useState<QueueGridDensity>(() => readGridDensity(storageKey, defaults.density || 'compact'));
 
+  // Another grid on the page wrote this key's column selection or density
+  // (see `subscribeGridPrefs`): take the stored values over.
+  const defaultsRef = useRef(defaults);
+  defaultsRef.current = defaults;
+  const syncRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    const sync = () => {
+      const columns = readStored<string[] | null>(keys.columns, null);
+      setVisible(Array.isArray(columns) && columns.every((id) => typeof id === 'string') ? columns : defaultsRef.current.visibleColumns);
+      const known = readStored<string[] | null>(keys.knownColumns, null);
+      setKnownColumns(Array.isArray(known) && known.every((id) => typeof id === 'string') ? known : null);
+      setDensityState(readGridDensity(storageKey, defaultsRef.current.density || 'compact'));
+    };
+    syncRef.current = sync;
+    return subscribeGridPrefs(storageKey, sync);
+  }, [storageKey, keys.columns, keys.knownColumns]);
+
   const setVisibleColumns = useCallback(
     (ids: string[], known?: string[]) => {
       setVisible(ids);
@@ -282,8 +338,9 @@ export function useGridPrefs(storageKey: string, defaults: { visibleColumns: str
         setKnownColumns(known);
         writeStored(keys.knownColumns, known);
       }
+      notifyGridPrefs(storageKey, syncRef.current);
     },
-    [keys.columns, keys.knownColumns]
+    [keys.columns, keys.knownColumns, storageKey]
   );
 
   const setColumnWidth = useCallback(
@@ -301,8 +358,9 @@ export function useGridPrefs(storageKey: string, defaults: { visibleColumns: str
     (next: QueueGridDensity) => {
       setDensityState(next);
       writeStored(keys.density, next);
+      notifyGridPrefs(storageKey, syncRef.current);
     },
-    [keys.density]
+    [keys.density, storageKey]
   );
 
   const reset = useCallback(() => {
@@ -319,8 +377,9 @@ export function useGridPrefs(storageKey: string, defaults: { visibleColumns: str
     setWidths({});
     setDensityState(defaults.density || 'compact');
     setResetToken((token) => token + 1);
+    notifyGridPrefs(storageKey, syncRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keys.columns, keys.knownColumns, keys.widths, keys.density, keys.sort, defaults.visibleColumns.join(','), defaults.density]);
+  }, [storageKey, keys.columns, keys.knownColumns, keys.widths, keys.density, keys.sort, defaults.visibleColumns.join(','), defaults.density]);
 
   return { visibleColumns, setVisibleColumns, knownColumns, widths, setColumnWidth, density, setDensity, reset, resetToken };
 }

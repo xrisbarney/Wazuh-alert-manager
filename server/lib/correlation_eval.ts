@@ -109,12 +109,15 @@ export type AutomationEvaluationOutcome =
       appliedRuleIds: string[];
       /** Step 12.3: alerts of this batch each rule matched (`match` scope + entity groups), keyed by rule id. */
       ruleMatches?: Record<string, number>;
+      /** v3.1: alerts this attempt applied at least one action to (advisory; read by re-admission accounting). */
+      actedAlertIds?: string[];
     }
   | {
       status: 'retryable_failure';
       counters: AutomationEvaluationCounters;
       appliedRuleIds: string[];
       ruleMatches?: Record<string, number>;
+      actedAlertIds?: string[];
       failures: AutomationEvaluationFailure[];
     };
 
@@ -822,6 +825,23 @@ export async function evaluateCorrelationRules(
   snapshot?: AutomationRulesetSnapshot,
   ownershipGuard?: AutomationExecutionOwnershipGuard
 ): Promise<AutomationEvaluationOutcome> {
+  // v3.1: the alerts an attempt acted on are collected next to the outcome,
+  // whichever stage it returns from, so a retried batch still reports what
+  // its earlier attempt applied. Left off the outcome when nothing was applied.
+  const acted = new Set<string>();
+  const outcome = await evaluateRules(client, syncedHits, logger, limits, snapshot, ownershipGuard, acted);
+  return acted.size ? { ...outcome, actedAlertIds: Array.from(acted).sort() } : outcome;
+}
+
+async function evaluateRules(
+  client: any,
+  syncedHits: any[],
+  logger: Logger,
+  limits: AutomationEvaluationLimits,
+  snapshot: AutomationRulesetSnapshot | undefined,
+  ownershipGuard: AutomationExecutionOwnershipGuard | undefined,
+  acted: Set<string>
+): Promise<AutomationEvaluationOutcome> {
   const counters = emptyCounters();
   const applied = new Set<string>();
   let continuationRequired = false;
@@ -1138,6 +1158,7 @@ export async function evaluateCorrelationRules(
     } catch (error: any) {
       return retryable(counters, applied, [{ stage: 'action_mutation', message: messageOf(error) }]);
     }
+    appliedByAlert.forEach((_applied, alertId) => acted.add(alertId));
   }
 
   // Step 1.4: `<ruleId>|<alertId>` -> the case this run created or extended
@@ -1314,6 +1335,8 @@ export async function evaluateCorrelationRules(
         if (result.incomplete) {
           continuationRequired = true;
           counters.skippedBySafety += result.selectedCount;
+        } else if (result.routed.linked > 0) {
+          result.selectedIds.forEach((alertId) => acted.add(alertId));
         }
       }
       caseTriggers.forEach((task) => applied.add(task.ruleId));
@@ -1389,6 +1412,8 @@ export async function evaluateCorrelationRules(
       // target was skipped (unknown / disabled ids, outbox disabled, all
       // duplicates) is not claimed in appliedRuleIds.
       notified.rulesEnqueued.forEach((ruleId) => applied.add(ruleId));
+      const notifiedRules = new Set(notified.rulesEnqueued);
+      for (const task of notifyTasks) if (notifiedRules.has(task.ruleId)) acted.add(task.alertId);
       if (notified.failures.length) {
         return retryable(counters, applied, notified.failures.map((failure) => ({
           stage: 'notification_enqueue' as const,
@@ -1444,6 +1469,7 @@ export async function evaluateCorrelationRules(
       );
       counters.caseLinks += routed.linked;
       recordTaskListOutcome(counters, routed, logger);
+      if (routed.linked > 0) extensionEvaluations.forEach((evaluation) => acted.add(evaluation.anchorAlertId));
       extensionEvaluations.forEach((evaluation) => applied.add(evaluation.rule.id));
     } catch (error: any) {
       const message = messageOf(error);

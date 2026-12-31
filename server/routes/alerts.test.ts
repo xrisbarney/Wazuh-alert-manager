@@ -1,5 +1,8 @@
 import { API_ROOT } from '../../common';
 import { buildAlertCountSearchBody, buildAlertListSearchBody, buildBoolQuery, defineAlertRoutes, filterQuerySchema, resolveAlertSortField } from './alerts';
+import { buildAlertGroupsSearchBody } from './alerts';
+import { ALERT_BULK_UPDATE_MAX_IDS, ALERT_GROUPS_MAX_SIZE } from '../../common';
+import { severityBandClause } from '../../common/severity';
 
 jest.mock('../lib/opensearch', () => ({
   ...jest.requireActual('../lib/opensearch'),
@@ -436,5 +439,158 @@ describe('disposition on alert close (step 2.4)', () => {
     expect(buildAlertCountSearchBody({ disposition: 'duplicate' }).query.bool.filter).toContainEqual({ terms: { disposition: ['duplicate'] } });
     const { buildAlertExportSearchBody } = require('./alerts');
     expect(buildAlertExportSearchBody({ disposition: 'duplicate' }).query.bool.filter).toContainEqual({ terms: { disposition: ['duplicate'] } });
+  });
+});
+
+describe('queue grouping (GET /alerts/groups)', () => {
+  const groupsRoute = () => {
+    const router: any = { get: jest.fn(), post: jest.fn(), put: jest.fn() };
+    defineAlertRoutes(router);
+    const registration = router.get.mock.calls.find(([config]: any[]) => config.path === `${API_ROOT}/alerts/groups`);
+    expect(registration).toBeDefined();
+    return { query: registration![0].validate.query, handler: registration![1] };
+  };
+
+  test('the query schema takes the list filters plus a required groupBy, a bounded size and a sort', () => {
+    const { query } = groupsRoute();
+    expect(query.validate({ groupBy: 'rule' }).groupBy).toBe('rule');
+    for (const groupBy of ['rule', 'agent', 'srcip', 'severity', 'assignee', 'technique']) {
+      expect(query.validate({ groupBy }).groupBy).toBe(groupBy);
+    }
+    expect(() => query.validate({})).toThrow();
+    expect(() => query.validate({ groupBy: 'rule.id' })).toThrow();
+    expect(() => query.validate({ groupBy: 'rule', size: 0 })).toThrow();
+    expect(() => query.validate({ groupBy: 'rule', size: ALERT_GROUPS_MAX_SIZE + 1 })).toThrow();
+    expect(query.validate({ groupBy: 'rule', size: ALERT_GROUPS_MAX_SIZE }).size).toBe(ALERT_GROUPS_MAX_SIZE);
+    expect(() => query.validate({ groupBy: 'rule', sort: 'oldest' })).toThrow();
+    expect(query.validate({ groupBy: 'rule', sort: 'severity' }).sort).toBe('severity');
+    // Every list filter is accepted unchanged.
+    const filters = { statuses: 'open', levelMin: 7, ruleIds: '5710', agentNames: 'web-01', assignedTo: 'alice', slaState: 'breached', q: 'ssh', from: 'now-24h', to: 'now' };
+    expect(query.validate({ groupBy: 'agent', ...filters })).toMatchObject(filters);
+    expect(() => query.validate({ groupBy: 'agent', unknownFilter: 'x' })).toThrow();
+  });
+
+  test('the search reuses the list query, status filter included, and asks for no hits', () => {
+    const filters = { statuses: 'open,in_progress', agentNames: 'web-01', q: 'ssh', from: 'now-24h', to: 'now' };
+    const body: any = buildAlertGroupsSearchBody({ ...filters, groupBy: 'rule', size: 25, sort: 'latest' });
+    expect(body.size).toBe(0);
+    expect(body.track_total_hits).toBe(true);
+    expect(body.query).toEqual(buildAlertListSearchBody(filters).query);
+    expect(body.aggs.groups.terms).toMatchObject({ field: 'rule.id', size: 25, order: [{ latest: 'desc' }, { _count: 'desc' }] });
+    // Defaults: 50 groups by count. A stray group key does not narrow the grouping.
+    const defaults: any = buildAlertGroupsSearchBody({ groupBy: 'agent', groupKey: 'web-01' });
+    expect(defaults.query).toEqual({ match_all: {} });
+    expect(defaults.aggs.groups.terms).toMatchObject({ field: 'agent.name', size: 50, order: [{ _count: 'desc' }, { _key: 'asc' }] });
+  });
+
+  test('reads only the managed read alias and returns the shaped payload', async () => {
+    const { handler } = groupsRoute();
+    const client = {
+      search: jest.fn(async () => ({
+        body: {
+          hits: { total: { value: 12, relation: 'eq' } },
+          aggregations: {
+            groups: {
+              sum_other_doc_count: 2,
+              buckets: [{
+                key: 'web-01', doc_count: 9,
+                statuses: { buckets: [{ key: 'open', doc_count: 9 }] },
+                latest: { value: Date.parse('2026-12-30T10:00:00.000Z') },
+                agents: { value: 1 }, unassigned: { doc_count: 9 }, max_level: { value: 12 },
+                sev_critical: { doc_count: 1 },
+              }],
+            },
+            total_groups: { value: 3 },
+            missing: { doc_count: 1, statuses: { buckets: [{ key: 'closed', doc_count: 1 }] } },
+          },
+        },
+      })),
+    };
+    const ok = jest.fn((value: any) => value);
+    const customError = jest.fn((value: any) => value);
+
+    await handler(
+      { core: { opensearch: { client: { asCurrentUser: client } } } },
+      { query: { groupBy: 'agent', statuses: 'open' } },
+      { ok, customError }
+    );
+
+    expect(customError).not.toHaveBeenCalled();
+    const request = (client.search.mock.calls[0] as any[])[0];
+    expect(request.index).toBe('wazuh-alert-status-v2-read');
+    expect(request.body.size).toBe(0);
+    const payload = ok.mock.calls[0][0].body;
+    expect(payload).toMatchObject({ groupBy: 'agent', sort: 'count', size: 50, total: 12, totalGroups: 3, totalGroupsApproximate: false, otherCount: 2, missingCount: 1, multiValued: false });
+    expect(payload.groups).toEqual([
+      { key: 'web-01', missing: false, label: 'web-01', count: 9, statusCounts: { open: 9, in_progress: 0, closed: 0 }, maxSeverityBand: 'critical', maxLevel: 12, latest: '2026-12-30T10:00:00.000Z', agents: 1, unassigned: 9 },
+      { key: '', missing: true, label: '(none)', count: 1, statusCounts: { open: 0, in_progress: 0, closed: 1 }, maxSeverityBand: null, maxLevel: null, latest: null, agents: 0, unassigned: 0 },
+    ]);
+  });
+
+  test('an indexer error keeps its status code', async () => {
+    const { handler } = groupsRoute();
+    const error: any = new Error('no permissions for [indices:data/read/search]');
+    error.meta = { statusCode: 403 };
+    const customError = jest.fn((value: any) => value);
+    await handler(
+      { core: { opensearch: { client: { asCurrentUser: { search: jest.fn(async () => { throw error; }) } } } } },
+      { query: { groupBy: 'rule' } },
+      { ok: jest.fn(), customError }
+    );
+    expect(customError).toHaveBeenCalledWith({ statusCode: 403, body: { message: error.message } });
+  });
+});
+
+describe('one group through the list filters (queue grouping)', () => {
+  test('the shared filter schema takes a group key or the none bucket, for every dimension', () => {
+    expect(filterQuerySchema.validate({ groupBy: 'srcip', groupKey: '10.0.0.9' })).toMatchObject({ groupBy: 'srcip', groupKey: '10.0.0.9' });
+    expect(filterQuerySchema.validate({ groupBy: 'assignee', groupMissing: true }).groupMissing).toBe(true);
+    expect(filterQuerySchema.validate({ groupBy: 'assignee', groupMissing: 'true' }).groupMissing).toBe(true);
+    expect(() => filterQuerySchema.validate({ groupBy: 'status', groupKey: 'open' })).toThrow();
+    expect(filterQuerySchema.validate({}).groupBy).toBeUndefined();
+  });
+
+  test('the list, count and export bodies narrow to the group and combine with the other filters', () => {
+    const list: any = buildAlertListSearchBody({ statuses: 'open', groupBy: 'rule', groupKey: '5710' });
+    expect(list.query.bool.filter).toEqual([{ terms: { status: ['open'] } }, { term: { 'rule.id': '5710' } }]);
+    expect(buildAlertListSearchBody({ groupBy: 'technique', groupKey: 'T1110.001' }).query).toEqual({ bool: { must: [], filter: [{ term: { 'rule.mitre.id': 'T1110.001' } }] } });
+    expect(buildAlertListSearchBody({ groupBy: 'severity', groupKey: 'high' }).query).toEqual({ bool: { must: [], filter: [severityBandClause('high')] } });
+    expect(buildAlertCountSearchBody({ groupBy: 'agent', groupKey: 'web-01' }).query).toEqual({ bool: { must: [], filter: [{ term: { 'agent.name': 'web-01' } }] } });
+  });
+
+  test('the none bucket is reachable, and groupBy alone filters nothing', () => {
+    expect(buildBoolQuery({ groupBy: 'srcip', groupMissing: true }, true)).toEqual({ bool: { must: [], filter: [{ bool: { must_not: [{ exists: { field: 'data.srcip' } }] } }] } });
+    const severityNone: any = buildBoolQuery({ groupBy: 'severity', groupMissing: true }, true);
+    expect(severityNone.bool.filter[0].bool.must_not).toHaveLength(5);
+    expect(buildBoolQuery({ groupBy: 'rule' }, true)).toEqual({ match_all: {} });
+    // An empty key is a real key, not "no filter".
+    expect(buildBoolQuery({ groupBy: 'rule', groupKey: '' }, true)).toEqual({ bool: { must: [], filter: [{ term: { 'rule.id': '' } }] } });
+  });
+
+  test('a severity band clause reads the level when there is one and the label only when there is none', () => {
+    expect(severityBandClause('high')).toEqual({
+      bool: {
+        should: [
+          { range: { 'rule.level': { gte: 7, lte: 11 } } },
+          { bool: { filter: [{ terms: { severity_label: ['high', 'major'] } }], must_not: [{ exists: { field: 'rule.level' } }] } },
+        ],
+        minimum_should_match: 1,
+      },
+    });
+    expect(severityBandClause('critical').bool.should[0]).toEqual({ range: { 'rule.level': { gte: 12 } } });
+    // Informational exists only as a 5.0 label.
+    expect(severityBandClause('informational')).toEqual({
+      bool: { filter: [{ terms: { severity_label: ['informational', 'info', 'informative'] } }], must_not: [{ exists: { field: 'rule.level' } }] },
+    });
+  });
+
+  test('the bulk route accepts at most the shared id limit', () => {
+    const router: any = { get: jest.fn(), post: jest.fn(), put: jest.fn() };
+    defineAlertRoutes(router);
+    const body = router.post.mock.calls.find(([config]: any[]) => config.path === `${API_ROOT}/alerts/bulk-update`)![0].validate.body;
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `a${i}`);
+    expect(ALERT_BULK_UPDATE_MAX_IDS).toBe(1000);
+    expect(body.validate({ ids: ids(ALERT_BULK_UPDATE_MAX_IDS), status: 'closed' }).ids).toHaveLength(ALERT_BULK_UPDATE_MAX_IDS);
+    expect(() => body.validate({ ids: ids(ALERT_BULK_UPDATE_MAX_IDS + 1), status: 'closed' })).toThrow();
   });
 });

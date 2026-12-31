@@ -35,6 +35,29 @@ same audit trail the flyout shows you), not a separate metrics pipeline -
 so what you see in Reports is always consistent with what you see on an
 individual alert.
 
+## ATT&CK coverage
+
+The **ATT&CK coverage** tab of Reporting shows which MITRE ATT&CK techniques
+the alerts (findings on 5.0) of the selected period were mapped to, as the
+enterprise matrix: 14 tactic columns in kill-chain order, technique cells
+shaded by record count, and a sortable table underneath. It shows detections
+seen in the period, not rules installed.
+
+- `GET /api/wazuh_alert_manager/reports/mitre?from=&to=` runs one bounded
+  aggregation on the alert read alias over the same `@timestamp` cohort as
+  `/reports/metrics` (`server/lib/mitre_coverage.ts`). Both source families
+  project MITRE onto the same keyword fields, `rule.mitre.id`,
+  `rule.mitre.technique` and `rule.mitre.tactic`, so no source index is read.
+- At most 300 techniques are returned (busiest first); `truncated: true` and
+  an estimated `totals.techniques` say when there are more.
+- Tactic names are normalized through `normalizeTactic` /
+  `ATTACK_TACTICS` in `common/attack_story.ts`.
+- **Open in queue** on a technique links to the Workbench queue with
+  `?q=rule.mitre.id:"<id>"&from=&to=`; the queue reads those parameters once
+  on load.
+
+See `wiki/Reporting.md` for the reading guide and the caveats.
+
 ## Attack path analysis
 
 A case's **Attack Path** tab (`server/lib/attack_graph.ts`,

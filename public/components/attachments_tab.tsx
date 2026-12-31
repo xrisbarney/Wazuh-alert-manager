@@ -28,6 +28,7 @@ import {
 } from '../../common';
 import { AlertsApiService } from '../services/api';
 import { formatAbsolute } from '../design';
+import { ReadOnlyTip, usePermissions } from '../permissions';
 
 interface Props {
   caseId: string;
@@ -124,6 +125,8 @@ export const AttachmentsTab: React.FC<Props> = ({ caseId, apiService, onError, o
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // A read-only viewer can list and download; adding and removing are locked.
+  const readOnly = !usePermissions().can('cases.attachments');
   const filePickerRef = useRef<any>(null);
 
   const load = useCallback(async () => {
@@ -312,7 +315,7 @@ export const AttachmentsTab: React.FC<Props> = ({ caseId, apiService, onError, o
           type: 'icon',
           icon: 'trash',
           color: 'danger',
-          enabled: (item: CaseAttachment) => deleting !== item.id,
+          enabled: (item: CaseAttachment) => !readOnly && deleting !== item.id,
           onClick: (item: CaseAttachment) => remove(item),
           'data-test-subj': 'wamAttachmentRemove',
         },
@@ -331,14 +334,18 @@ export const AttachmentsTab: React.FC<Props> = ({ caseId, apiService, onError, o
         <EuiFlexItem grow={false}>
           <EuiFlexGroup gutterSize="s" responsive={false}>
             <EuiFlexItem grow={false}>
-              <EuiButtonEmpty size="s" iconType="link" onClick={() => setMode(mode === 'link' ? null : 'link')} isDisabled={full || busy || loadError !== null} data-test-subj="wamAttachmentAddLink">
-                Add link
-              </EuiButtonEmpty>
+              <ReadOnlyTip capability="cases.attachments">
+                <EuiButtonEmpty size="s" iconType="link" onClick={() => setMode(mode === 'link' ? null : 'link')} isDisabled={readOnly || full || busy || loadError !== null} data-test-subj="wamAttachmentAddLink">
+                  Add link
+                </EuiButtonEmpty>
+              </ReadOnlyTip>
             </EuiFlexItem>
             <EuiFlexItem grow={false}>
-              <EuiButtonEmpty size="s" iconType="exportAction" onClick={() => setMode(mode === 'file' ? null : 'file')} isDisabled={full || busy || loadError !== null} data-test-subj="wamAttachmentUploadFile">
-                Upload file
-              </EuiButtonEmpty>
+              <ReadOnlyTip capability="cases.attachments">
+                <EuiButtonEmpty size="s" iconType="exportAction" onClick={() => setMode(mode === 'file' ? null : 'file')} isDisabled={readOnly || full || busy || loadError !== null} data-test-subj="wamAttachmentUploadFile">
+                  Upload file
+                </EuiButtonEmpty>
+              </ReadOnlyTip>
             </EuiFlexItem>
             <EuiFlexItem grow={false}>
               <EuiButtonIcon iconType="refresh" aria-label="Reload attachments" onClick={load} isDisabled={loading || busy} />

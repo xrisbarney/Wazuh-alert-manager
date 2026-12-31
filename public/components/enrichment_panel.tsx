@@ -40,6 +40,7 @@ import {
   IndicatorValueCell,
   VerdictBadges,
 } from './indicator_list';
+import { ReadOnlyTip, usePermissions } from '../permissions';
 
 /** The subset of an indicator row (alert or case) the enrichment UI needs. */
 export interface LookupableIndicator {
@@ -278,6 +279,8 @@ interface LookupControlsProps {
 
 /** Lookup button (refresh on a second click when a result is shown) and the 5.0 CTI Explorer link. */
 export function EnrichmentLookupControls({ type, value, pending, onLookup, ctiUrl }: LookupControlsProps) {
+  // A lookup spends source quota and writes the cache, so a user without enrichment.lookup sees stored verdicts only.
+  const readOnly = !usePermissions().can('enrichment.lookup');
   if (!isLookupableIndicator(type, value)) {
     const reason = isLookupType(type) ? 'Path-only URL: no host to look up' : 'This indicator type has no lookup sources';
     return (
@@ -291,23 +294,26 @@ export function EnrichmentLookupControls({ type, value, pending, onLookup, ctiUr
   return (
     <EuiFlexGroup gutterSize="xs" alignItems="center" justifyContent="flexEnd" responsive={false} wrap={false} className="wamEnrichmentActions">
       <EuiFlexItem grow={false}>
-        <EuiButtonEmpty
-          size="xs"
-          iconType="search"
-          isLoading={pending}
-          onClick={() => onLookup(false)}
-          aria-label={`Look up ${value}`}
-          data-test-subj="wamEnrichmentLookup"
-        >
-          Lookup
-        </EuiButtonEmpty>
+        <ReadOnlyTip capability="enrichment.lookup">
+          <EuiButtonEmpty
+            size="xs"
+            iconType="search"
+            isLoading={pending}
+            isDisabled={readOnly}
+            onClick={() => onLookup(false)}
+            aria-label={`Look up ${value}`}
+            data-test-subj="wamEnrichmentLookup"
+          >
+            Lookup
+          </EuiButtonEmpty>
+        </ReadOnlyTip>
       </EuiFlexItem>
       <EuiFlexItem grow={false}>
         <EuiToolTip content="Bypass the cache and ask every source again">
           <EuiButtonIcon
             size="s"
             iconType="refresh"
-            isDisabled={pending}
+            isDisabled={pending || readOnly}
             onClick={() => onLookup(true)}
             aria-label={`Refresh lookup for ${value}`}
           />
@@ -342,6 +348,7 @@ export function EnrichmentPanel({ indicators, stored, lookup, apiService, emptyM
   const lookups = useEnrichmentLookups(lookup, { concurrency: 1 });
   const lookupable = indicators.filter((item) => isLookupableIndicator(item.type, item.value));
   const anyPending = Object.keys(lookups.pending).length > 0 || lookups.runningAll;
+  const readOnly = !usePermissions().can('enrichment.lookup');
 
   return (
     <EuiPanel hasBorder paddingSize="m" className="wamEnrichmentPanel" data-test-subj="wamEnrichmentPanel">
@@ -352,16 +359,18 @@ export function EnrichmentPanel({ indicators, stored, lookup, apiService, emptyM
           </EuiTitle>
         </EuiFlexItem>
         <EuiFlexItem grow={false}>
-          <EuiButton
-            size="s"
-            iconType="search"
-            isLoading={lookups.runningAll}
-            isDisabled={!lookupable.length || anyPending}
-            onClick={() => lookups.runAll(lookupable)}
-            data-test-subj="wamEnrichmentLookupAll"
-          >
-            Lookup all ({lookupable.length})
-          </EuiButton>
+          <ReadOnlyTip capability="enrichment.lookup">
+            <EuiButton
+              size="s"
+              iconType="search"
+              isLoading={lookups.runningAll}
+              isDisabled={!lookupable.length || anyPending || readOnly}
+              onClick={() => lookups.runAll(lookupable)}
+              data-test-subj="wamEnrichmentLookupAll"
+            >
+              Lookup all ({lookupable.length})
+            </EuiButton>
+          </ReadOnlyTip>
         </EuiFlexItem>
       </EuiFlexGroup>
       <EuiSpacer size="s" />

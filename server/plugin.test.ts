@@ -7,6 +7,8 @@ jest.mock('./lib/lifecycle', () => ({
   startLifecycleJob: jest.fn(),
 }));
 jest.mock('./lib/automation_queue', () => ({ ensureAutomationSettings: jest.fn(), startAutomationWorker: jest.fn() }));
+jest.mock('./lib/automation_readmission', () => ({ startAutomationReadmissionDriver: jest.fn(() => jest.fn()) }));
+jest.mock('./lib/enrichment/auto', () => ({ setEnrichmentAutoRuntime: jest.fn(), startEnrichmentAutoJob: jest.fn(() => jest.fn()) }));
 jest.mock('./lib/sync_job', () => ({ startSyncJob: jest.fn() }));
 jest.mock('./lib/case_uid_migration', () => ({ backfillCaseUids: jest.fn() }));
 jest.mock('./lib/case_alias_migration', () => ({ migrateCaseAliases: jest.fn() }));

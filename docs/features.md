@@ -2,6 +2,34 @@
 
 # What 3.0 and 2.0 added
 
+## Coming in v3.1
+
+**Queue grouping.** The work queue has a **Group by** control: None, Rule,
+Agent, Source IP, Severity, Assignee or Technique. Grouped, the queue shows one
+row per group with its record count, status split, highest severity, latest
+record, distinct agents and unassigned count, under the same filters and time
+range as the flat list. Expanding a group loads its records into the normal
+grid; **Select all** takes up to 1,000 records of a group for a bulk action,
+and the filter icon turns a group into a normal filter. Backed by
+`GET /api/wazuh_alert_manager/alerts/groups`, which returns at most 200 groups
+and reports the rest as counts. No mapping change.
+
+**Run a rule on existing records.** An enabled, previewed automation rule has a
+**Run on existing records** action: pick the last hour, 6 hours, 24 hours or
+7 days and the rule is evaluated over the records already in the queue through
+the same executor and safety caps as live records. A record the rule has
+already evaluated is never acted on twice, a run takes at most 2,000 matching
+records (it says when it was cut short) and feeds the queue in small slices so
+live automation is not held up. Only that rule runs; bursts follow event time.
+
+**Automatic enrichment and verdict rules.** Enrichment can now run in the
+background (off by default; Settings > Enrichment): new records at or above a
+severity floor get their indicators looked up through the configured sources
+and cache, within a per-run budget, audited as `system:enrichment`. Automation
+rules gain an **Enrichment verdict** match condition (every-matching-alert
+triggers): a record is evaluated when it arrives with a verdict, or once when
+a lookup stores one later.
+
 ## What's new in v3.0
 
 **One plugin for Wazuh 4.x and Wazuh 5.0.** The same source tree, plugin id and

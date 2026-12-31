@@ -97,3 +97,59 @@ describe('EnrichmentSettingsView', () => {
     expect(url === null || url === '/base/app/cti-explorer').toBe(true);
   });
 });
+
+describe('EnrichmentSettingsView automatic enrichment (v3.1)', () => {
+  const AUTO = { enabled: false, minSeverity: 'high', indicatorTypes: ['ip', 'domain', 'url', 'hash'], maxLookupsPerTick: 20, maxAgeMinutes: 60 };
+  const STATUS = {
+    enabled: true, tickSeconds: 30, settings: AUTO,
+    status: { last_tick_at: '2026-09-01T12:00:00.000Z', records: 4, looked_up: 3, cache_hits: 1, stamped: 2, errors: [], backlog: 7, capped: true },
+  };
+  const autoSwitch = (): HTMLInputElement | HTMLButtonElement => screen.getByTestId('wamEnrichmentAutoEnabled') as any;
+  const withAuto = (status: any = STATUS) => {
+    const api = apiServiceWith(true, { ...settings, auto: AUTO });
+    api.fetchEnrichmentAutoStatus = jest.fn(async () => status);
+    return api;
+  };
+
+  test('a server that does not report the block shows no panel and asks for no status', async () => {
+    const api = apiServiceWith(true, settings);
+    render(<EnrichmentSettingsView apiService={api} onToast={jest.fn()} />);
+    await waitFor(() => expect(screen.getByTestId('wamEnrichmentSource-misp-1')).toBeTruthy());
+    expect(screen.queryByTestId('wamEnrichmentAuto')).toBeNull();
+  });
+
+  test('shows the toggle off by default with the last run next to it', async () => {
+    const api = withAuto();
+    render(<EnrichmentSettingsView apiService={api} onToast={jest.fn()} />);
+    await waitFor(() => expect(screen.getByTestId('wamEnrichmentAuto')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('wamEnrichmentAutoStatus').textContent).toContain('4 records, 3 lookups, 1 from cache, 2 with a verdict'));
+    expect(screen.getByTestId('wamEnrichmentAutoStatus').textContent).toContain('About 7 waiting (the lookup budget was used up)');
+    expect(api.fetchEnrichmentAutoStatus).toHaveBeenCalledTimes(1);
+    expect((screen.getByTestId('wamEnrichmentSave') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  test('says when the job has not run or is switched off in the yml', async () => {
+    const never = withAuto({ ...STATUS, status: null });
+    const first = render(<EnrichmentSettingsView apiService={never} onToast={jest.fn()} />);
+    await waitFor(() => expect(screen.getByTestId('wamEnrichmentAutoStatus').textContent).toContain('The job has not run yet.'));
+    first.unmount();
+    const off = withAuto({ ...STATUS, enabled: false });
+    render(<EnrichmentSettingsView apiService={off} onToast={jest.fn()} />);
+    await waitFor(() => expect(screen.getByTestId('wamEnrichmentAutoStatus').textContent).toContain('wazuh_alert_manager.enrichment.auto.enabled'));
+  });
+
+  test('turning it on is saved with the sources in one request', async () => {
+    const api = withAuto();
+    api.saveEnrichmentSettings.mockResolvedValue({ ...settings, auto: { ...AUTO, enabled: true } });
+    render(<EnrichmentSettingsView apiService={api} onToast={jest.fn()} />);
+    await waitFor(() => expect(screen.getByTestId('wamEnrichmentAuto')).toBeTruthy());
+    fireEvent.click(autoSwitch());
+    expect((screen.getByTestId('wamEnrichmentSave') as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId('wamEnrichmentSave'));
+    await waitFor(() => expect(api.saveEnrichmentSettings).toHaveBeenCalledTimes(1));
+    const sent = api.saveEnrichmentSettings.mock.calls[0][0];
+    expect(sent.auto).toEqual({ ...AUTO, enabled: true });
+    expect(sent.sources.map((source: any) => source.id)).toEqual(['wazuh_cti_local', 'misp-1']);
+    await waitFor(() => expect(api.fetchEnrichmentAutoStatus).toHaveBeenCalledTimes(2));
+  });
+});

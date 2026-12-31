@@ -119,3 +119,40 @@ describe('process entity on auditd alerts (step 9.4)', () => {
     expect(entityField('process')).toBe('data.process.name');
   });
 });
+
+describe('enrichmentVerdicts match scope (v3.1)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { buildMatchFilters } = require('./correlation');
+  const r = rule({ enrichmentVerdicts: ['malicious', 'suspicious'] });
+  const stored = (verdict: string | null) => ({ ...source, enrichment: { worst_verdict: verdict, updated_at: '2026-09-01T00:00:00.000Z', items: [] } });
+  const native = (...verdicts: string[]) => ({ ...source, threat: { matches: verdicts.map((verdict) => ({ verdict })) } });
+
+  test('a record without a verdict never matches: this is what defers the rule until enrichment', () => {
+    expect(evaluateAlertMatch(r, source)).toEqual({ supported: true, matched: false });
+    expect(evaluateAlertMatch(r, stored(null))).toEqual({ supported: true, matched: false });
+    expect(evaluateAlertMatch(r, { ...source, threat: { matches: [] } })).toEqual({ supported: true, matched: false });
+  });
+
+  test('matches on the worst verdict of stored lookups and native matches', () => {
+    expect(evaluateAlertMatch(r, stored('malicious'))).toEqual({ supported: true, matched: true });
+    expect(evaluateAlertMatch(r, stored('clean'))).toEqual({ supported: true, matched: false });
+    expect(evaluateAlertMatch(r, native('suspicious'))).toEqual({ supported: true, matched: true });
+    // Worst wins: a clean lookup does not hide a native malicious match, and
+    // a rule asking for `clean` does not match a record that also has a malicious one.
+    expect(evaluateAlertMatch(r, { ...stored('clean'), ...native('clean', 'malicious') })).toEqual({ supported: true, matched: true });
+    expect(evaluateAlertMatch(rule({ enrichmentVerdicts: ['clean'] }), { ...stored('clean'), threat: { matches: [{ verdict: 'malicious' }] } })).toEqual({ supported: true, matched: false });
+  });
+
+  test('combines with the other match sections and leaves rules without it unchanged', () => {
+    const scoped = rule({ ruleIds: ['999'], enrichmentVerdicts: ['malicious'] });
+    expect(evaluateAlertMatch(scoped, stored('malicious'))).toEqual({ supported: true, matched: false });
+    expect(evaluateAlertMatch(rule({ ruleIds: ['100'] }), source)).toEqual({ supported: true, matched: true });
+    expect(evaluateAlertMatch(rule({ ruleIds: ['100'], enrichmentVerdicts: [] }), source)).toEqual({ supported: true, matched: true });
+  });
+
+  test('the query pre-filter is a superset over both verdict fields', () => {
+    expect(buildMatchFilters({ enrichmentVerdicts: ['malicious'] })).toEqual([
+      { bool: { should: [{ terms: { 'enrichment.worst_verdict': ['malicious'] } }, { terms: { 'threat.matches.verdict': ['malicious'] } }], minimum_should_match: 1 } },
+    ]);
+  });
+});

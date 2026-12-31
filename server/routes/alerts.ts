@@ -1,8 +1,9 @@
 import { schema } from '@osd/config-schema';
 import { IRouter } from '../../../../src/core/server';
-import { API_ROOT, ALERT_STATUS_INDEX, ALERT_STATUSES, ASSET_CRITICALITIES, CLOSURE_REASON_MAX_LENGTH, DISPOSITIONS, ENRICHMENT_VERDICT_FILTERS, SLA_STATES } from '../../common';
+import { API_ROOT, ALERT_BULK_UPDATE_MAX_IDS, ALERT_GROUP_BYS, ALERT_GROUP_SORTS, ALERT_GROUPS_DEFAULT_SIZE, ALERT_GROUPS_MAX_SIZE, ALERT_STATUS_INDEX, ALERT_STATUSES, ASSET_CRITICALITIES, CLOSURE_REASON_MAX_LENGTH, DISPOSITIONS, ENRICHMENT_VERDICT_FILTERS, SLA_STATES } from '../../common';
 import { dispositionFilterValues, normaliseClosureReason } from '../lib/disposition';
-import { severityDisplay, severityRangeClause } from '../../common/severity';
+import { SEVERITY_BANDS, severityBandClause, severityDisplay, severityRangeClause } from '../../common/severity';
+import type { SeverityBand } from '../../common/severity';
 import { getCurrentUsername } from '../lib/opensearch';
 import { APPEND_HISTORY_SCRIPT_SOURCE, buildHistoryEntry } from '../lib/history';
 import { resolveAlerts } from '../lib/index_resolution';
@@ -13,6 +14,7 @@ import { getSlaPolicy } from '../lib/sla/policy';
 import { resolveCase } from '../lib/case_index_resolution';
 import { isApprovedEvidenceIndex, isApprovedSourceIndex } from '../lib/index_namespace';
 import { sourceFamilyOfIndex, sourceProfile } from '../lib/source_profile';
+import { alertGroupFilterClause, alertGroupSize, buildAlertGroupAggs, shapeAlertGroups } from '../lib/alert_groups';
 import {
   CSV_EXPORT_MAX_ROWS,
   CSV_EXPORT_PAGE_SIZE,
@@ -28,6 +30,9 @@ export const filterQuerySchema = schema.object({
   statuses: schema.maybe(schema.string()), // csv
   levelMin: schema.maybe(schema.number()),
   levelMax: schema.maybe(schema.number()),
+  // Severity bands (csv of informational|low|medium|high|critical, unknown values ignored).
+  // The Wazuh 5.0 queue filters on these; `informational` has no numeric level to bound.
+  severities: schema.maybe(schema.string()),
   ruleIds: schema.maybe(schema.string()), // csv
   agentNames: schema.maybe(schema.string()), // csv
   alertTypes: schema.maybe(schema.string()), // csv, maps to rule.groups
@@ -41,6 +46,12 @@ export const filterQuerySchema = schema.object({
   slaState: schema.maybe(schema.oneOf(SLA_STATES.map((v) => schema.literal(v)) as any)),
   // Close outcome (step 2.4): csv of DISPOSITIONS values, unknown values ignored.
   disposition: schema.maybe(schema.string()),
+  // One group of the grouped queue: `groupBy` + `groupKey` narrows to that
+  // group's records, `groupBy` + `groupMissing` to the records with no value.
+  // `groupBy` alone filters nothing.
+  groupBy: schema.maybe(schema.oneOf(ALERT_GROUP_BYS.map((v) => schema.literal(v)) as any)),
+  groupKey: schema.maybe(schema.string({ maxLength: 1024 })),
+  groupMissing: schema.maybe(schema.boolean()),
   q: schema.maybe(schema.string()),
   from: schema.maybe(schema.string()),
   to: schema.maybe(schema.string()),
@@ -74,6 +85,12 @@ export function buildBoolQuery(query: Record<string, any>, includeStatusFilter: 
   // 5.0 label-only findings (see common/severity.ts).
   const severityClause = severityRangeClause(query.levelMin, query.levelMax);
   if (severityClause) filter.push(severityClause);
+  if (query.severities) {
+    const bands = String(query.severities)
+      .split(',')
+      .filter((value): value is SeverityBand => (SEVERITY_BANDS as readonly string[]).includes(value));
+    if (bands.length) filter.push({ bool: { should: bands.map(severityBandClause), minimum_should_match: 1 } });
+  }
   if (query.ruleIds) {
     filter.push({ terms: { 'rule.id': String(query.ruleIds).split(',').filter(Boolean) } });
   }
@@ -104,6 +121,9 @@ export function buildBoolQuery(query: Record<string, any>, includeStatusFilter: 
   if (query.disposition) {
     const values = dispositionFilterValues(query.disposition);
     if (values.length) filter.push({ terms: { disposition: values } });
+  }
+  if (query.groupBy && (query.groupMissing === true || query.groupKey != null)) {
+    filter.push(alertGroupFilterClause(query.groupBy, query.groupKey, query.groupMissing === true));
   }
   if (query.from || query.to) {
     const range: any = {};
@@ -147,6 +167,22 @@ export function buildAlertCountSearchBody(q: any) {
     track_total_hits: true,
     query: buildBoolQuery(q, false),
     aggs: { status_counts: { terms: { field: 'status', size: 10 } } },
+  };
+}
+
+/**
+ * Body of `GET /alerts/groups`: the list's own filters (status included, so
+ * the groups are groups of what the queue shows) and one bounded aggregation.
+ * The group filter parameters are dropped: this route groups, it does not
+ * narrow to a group.
+ */
+export function buildAlertGroupsSearchBody(q: any) {
+  const { groupKey, groupMissing, ...filters } = q;
+  return {
+    size: 0,
+    track_total_hits: true,
+    query: buildBoolQuery(filters, true),
+    aggs: buildAlertGroupAggs(q.groupBy, q.sort || 'count', alertGroupSize(q.size)),
   };
 }
 
@@ -319,12 +355,52 @@ export function defineAlertRoutes(router: IRouter) {
     }
   );
 
+  // The queue grouped by one keyword dimension: same filters as the list,
+  // read from the managed read alias only, as the current user. Bounded:
+  // at most ALERT_GROUPS_MAX_SIZE groups, the rest reported as counts.
+  router.get(
+    {
+      path: `${API_ROOT}/alerts/groups`,
+      validate: {
+        query: filterQuerySchema.extends({
+          groupBy: schema.oneOf(ALERT_GROUP_BYS.map((v) => schema.literal(v)) as any),
+          size: schema.maybe(schema.number({ min: 1, max: ALERT_GROUPS_MAX_SIZE })),
+          sort: schema.maybe(schema.oneOf(ALERT_GROUP_SORTS.map((v) => schema.literal(v)) as any)),
+        }),
+      },
+    },
+    async (context, request, response) => {
+      const q = request.query as any;
+      try {
+        const client = context.core.opensearch.client.asCurrentUser;
+        const result: any = await client.search({
+          index: ALERT_STATUS_INDEX,
+          body: buildAlertGroupsSearchBody(q),
+        });
+        return response.ok({
+          body: shapeAlertGroups({
+            groupBy: q.groupBy,
+            sort: q.sort || 'count',
+            size: alertGroupSize(q.size ?? ALERT_GROUPS_DEFAULT_SIZE),
+            aggregations: result.body?.aggregations,
+            total: result.body?.hits?.total,
+          }),
+        });
+      } catch (e: any) {
+        return response.customError({
+          statusCode: e?.meta?.statusCode || 500,
+          body: { message: e.message },
+        });
+      }
+    }
+  );
+
   router.post(
     {
       path: `${API_ROOT}/alerts/bulk-update`,
       validate: {
         body: schema.object({
-          ids: schema.arrayOf(schema.string(), { minSize: 1, maxSize: 1000 }),
+          ids: schema.arrayOf(schema.string(), { minSize: 1, maxSize: ALERT_BULK_UPDATE_MAX_IDS }),
           status: schema.maybe(schema.oneOf(ALERT_STATUSES.map((s) => schema.literal(s)) as any)),
           caseId: schema.maybe(schema.nullable(schema.string())),
           assignedTo: schema.maybe(schema.nullable(schema.string())),

@@ -38,6 +38,7 @@ import { AlertsApiService } from '../services/api';
 import { formatDuration, formatRelative } from '../design';
 import { SettingsPageHeader } from './settings_page';
 import { AssigneePicker } from './assignee_picker';
+import { capabilityAdminHelp, capabilityGranted } from '../permissions';
 
 /**
  * Settings > TaskLists (step 2.2): the reusable task templates a case can
@@ -51,8 +52,7 @@ interface Props {
   onToast: (title: string, color: 'success' | 'danger' | 'primary', text?: string) => void;
 }
 
-const ADMIN_HELP =
-  'Your effective Wazuh authorization does not include all_access. OpenSearch Security roles, not SSO/LDAP group names, control task list administration.';
+const ADMIN_HELP = capabilityAdminHelp('settings.taskLists');
 
 export interface TaskDraft {
   key: string;
@@ -178,7 +178,7 @@ export const TaskListsView: React.FC<Props> = ({ apiService, onToast }) => {
       .fetchSystemCapabilities()
       .then((capabilities: any) => {
         if (!active) return;
-        setCanAdminister(Boolean(capabilities?.isPluginAdmin));
+        setCanAdminister(capabilityGranted(capabilities, 'settings.taskLists'));
       })
       .catch(() => {
         if (active) setCanAdminister(false);

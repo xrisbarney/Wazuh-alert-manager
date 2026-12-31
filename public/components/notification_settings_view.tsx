@@ -50,14 +50,14 @@ import {
 import { AlertsApiService } from '../services/api';
 import { NotificationOutboxPanel } from './notification_outbox_panel';
 import { SettingsFormActions, SettingsPageHeader } from './settings_page';
+import { capabilityAdminHelp, capabilityGranted } from '../permissions';
 
 interface Props {
   apiService: AlertsApiService;
   onToast: (title: string, color: 'success' | 'danger' | 'primary', text?: string) => void;
 }
 
-const ADMIN_HELP =
-  'Your effective Wazuh authorization does not include all_access. OpenSearch Security roles, not SSO/LDAP group names, control notification administration.';
+const ADMIN_HELP = capabilityAdminHelp('settings.notifications');
 
 export const KIND_LABELS: Record<NotificationChannelKind, string> = {
   indexer_channel: 'Notifications channel (Slack, Teams, email, webhook, SNS, chime)',
@@ -227,7 +227,7 @@ export const NotificationSettingsView: React.FC<Props> = ({ apiService, onToast 
   useEffect(() => {
     apiService
       .fetchSystemCapabilities()
-      .then((capabilities: any) => setCanAdminister(Boolean(capabilities?.isPluginAdmin)))
+      .then((capabilities: any) => setCanAdminister(capabilityGranted(capabilities, 'settings.notifications')))
       .catch(() => setCanAdminister(false))
       .finally(() => setCapabilitiesLoaded(true));
     load().finally(() => setLoading(false));

@@ -700,6 +700,7 @@ export const CasesView: React.FC<Props> = ({ apiService, onToast, openCaseId, on
       <EuiSpacer size="m" />
 
       <BulkActionsBar<'open' | 'in_progress'>
+        scope="cases"
         apiService={apiService}
         selectedCount={selectedCases.length}
         onSetStatus={(status) => runBulkUpdate({ status })}

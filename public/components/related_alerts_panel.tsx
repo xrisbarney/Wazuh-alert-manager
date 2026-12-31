@@ -16,6 +16,7 @@ import { Alert } from '../../common';
 import { AlertsApiService } from '../services/api';
 import { AlertMultiPicker } from './alert_multi_picker';
 import { formatAbsolute } from '../design';
+import { ReadOnlyTip, lockReason, usePermissions } from '../permissions';
 
 interface Suggested {
   _id: string;
@@ -73,6 +74,8 @@ export const RelatedAlertsPanel: React.FC<Props> = ({ alertId, apiService, onErr
   const [suggested, setSuggested] = useState<Suggested[]>([]);
   const [loading, setLoading] = useState(true);
   const [linking, setLinking] = useState(false);
+  const permissions = usePermissions();
+  const readOnly = !permissions.can('alerts.triage');
   // Held in a ref so an inline callback from the host never re-keys `load`
   // (and the mount effect) — the list is fetched once per alert id.
   const onCountRef = useRef(onCountChanged);
@@ -177,8 +180,8 @@ export const RelatedAlertsPanel: React.FC<Props> = ({ alertId, apiService, onErr
                     <EuiToolTip content="View">
                       <EuiButtonIcon iconType="eye" aria-label="View" onClick={() => onOpenAlert(a)} />
                     </EuiToolTip>
-                    <EuiToolTip content="Unlink">
-                      <EuiButtonIcon iconType="unlink" aria-label="Unlink" onClick={() => unlink(a._id)} />
+                    <EuiToolTip content={lockReason(permissions, 'alerts.triage') || 'Unlink'}>
+                      <EuiButtonIcon iconType="unlink" aria-label="Unlink" onClick={() => unlink(a._id)} isDisabled={readOnly} />
                     </EuiToolTip>
                   </>
                 }
@@ -216,9 +219,11 @@ export const RelatedAlertsPanel: React.FC<Props> = ({ alertId, apiService, onErr
                       <EuiToolTip content="View">
                         <EuiButtonIcon iconType="eye" aria-label="View" onClick={() => onOpenAlert({ _id: s._id, _source: s._source })} />
                       </EuiToolTip>
-                      <EuiButtonEmpty size="xs" iconType="link" onClick={() => linkOne(s._id)} isDisabled={linking}>
-                        Link
-                      </EuiButtonEmpty>
+                      <ReadOnlyTip capability="alerts.triage">
+                        <EuiButtonEmpty size="xs" iconType="link" onClick={() => linkOne(s._id)} isDisabled={linking || readOnly}>
+                          Link
+                        </EuiButtonEmpty>
+                      </ReadOnlyTip>
                     </>
                   }
                 />
@@ -228,17 +233,22 @@ export const RelatedAlertsPanel: React.FC<Props> = ({ alertId, apiService, onErr
         </>
       )}
 
-      <EuiSpacer size="m" />
-      <EuiPanel hasBorder paddingSize="m" className="wamRelatedAlertsPanel" data-test-subj="wamRelatedPicker">
-        <AlertMultiPicker
-          apiService={apiService}
-          excludeIds={[alertId]}
-          onLinkSelected={linkSelected}
-          linking={linking}
-          buttonLabel="Link selected"
-          title="Link another alert"
-        />
-      </EuiPanel>
+      {/* The picker only links: a read-only viewer does not get it. */}
+      {!readOnly && (
+        <>
+          <EuiSpacer size="m" />
+          <EuiPanel hasBorder paddingSize="m" className="wamRelatedAlertsPanel" data-test-subj="wamRelatedPicker">
+            <AlertMultiPicker
+              apiService={apiService}
+              excludeIds={[alertId]}
+              onLinkSelected={linkSelected}
+              linking={linking}
+              buttonLabel="Link selected"
+              title="Link another alert"
+            />
+          </EuiPanel>
+        </>
+      )}
     </div>
   );
 };

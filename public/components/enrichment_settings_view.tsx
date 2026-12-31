@@ -41,17 +41,21 @@ import {
   EnrichmentTestResponse,
   EnrichmentVerdict,
   TARGET_WAZUH_MAJOR,
+  ENRICHMENT_AUTO_MAX_AGE_MINUTES,
+  ENRICHMENT_AUTO_MAX_LOOKUPS_PER_TICK,
+  ENRICHMENT_AUTO_SEVERITY_BANDS,
 } from '../../common';
+import type { EnrichmentAutoSettings, EnrichmentAutoSeverityBand, EnrichmentAutoStatusResponse } from '../../common';
 import { AlertsApiService } from '../services/api';
 import { SettingsFormActions, SettingsPageHeader } from './settings_page';
+import { capabilityAdminHelp, capabilityGranted } from '../permissions';
 
 interface Props {
   apiService: AlertsApiService;
   onToast: (title: string, color: 'success' | 'danger' | 'primary', text?: string) => void;
 }
 
-const ADMIN_HELP =
-  'Your effective Wazuh authorization does not include all_access. OpenSearch Security roles, not SSO/LDAP group names, control enrichment administration.';
+const ADMIN_HELP = capabilityAdminHelp('settings.enrichment');
 
 const KIND_LABELS: Record<EnrichmentSourceKind, string> = {
   abuseipdb: 'AbuseIPDB',
@@ -200,6 +204,12 @@ export const TestResult: React.FC<{ result: EnrichmentTestResponse; appLink?: st
   );
 };
 
+const AUTO_SEVERITY_OPTIONS = ENRICHMENT_AUTO_SEVERITY_BANDS.map((band) => ({
+  value: band,
+  text: band === 'informational' ? 'Every record' : band === 'critical' ? 'Critical only' : `${band.charAt(0).toUpperCase()}${band.slice(1)} or higher`,
+}));
+const AUTO_TYPE_OPTIONS = ENRICHMENT_LOOKUP_TYPES.map((type) => ({ id: `auto-${type}`, label: type }));
+
 export const EnrichmentSettingsView: React.FC<Props> = ({ apiService, onToast }) => {
   const [loading, setLoading] = useState(true);
   const [capabilitiesLoaded, setCapabilitiesLoaded] = useState(false);
@@ -217,10 +227,24 @@ export const EnrichmentSettingsView: React.FC<Props> = ({ apiService, onToast })
   const [testResults, setTestResults] = useState<Record<string, EnrichmentTestResponse>>({});
   const [headersText, setHeadersText] = useState('');
   const [verdictMapText, setVerdictMapText] = useState('');
+  // Automatic enrichment (v3.1). null = the server did not report the block.
+  const [auto, setAuto] = useState<EnrichmentAutoSettings | null>(null);
+  const [autoStatus, setAutoStatus] = useState<EnrichmentAutoStatusResponse | null>(null);
+
+  const loadAutoStatus = () => {
+    apiService.fetchEnrichmentAutoStatus().then(setAutoStatus).catch(() => setAutoStatus(null));
+  };
+
+  const updateAuto = (patch: Partial<EnrichmentAutoSettings>) => {
+    setAuto((current) => (current ? { ...current, ...patch } : current));
+    setDirty(true);
+  };
 
   const load = async () => {
     try {
       const res = await apiService.fetchEnrichmentSettings();
+      setAuto(res.auto || null);
+      if (res.auto) loadAutoStatus();
       setSources(res.sources.map((source) => ({ ...source, apiKey: '' })));
       setSavedIds(res.sources.map((source) => source.id));
       setEncryptionConfigured(res.encryptionConfigured);
@@ -235,7 +259,7 @@ export const EnrichmentSettingsView: React.FC<Props> = ({ apiService, onToast })
   useEffect(() => {
     apiService
       .fetchSystemCapabilities()
-      .then((capabilities: any) => setCanAdminister(Boolean(capabilities?.isPluginAdmin)))
+      .then((capabilities: any) => setCanAdminister(capabilityGranted(capabilities, 'settings.enrichment')))
       .catch(() => setCanAdminister(false))
       .finally(() => setCapabilitiesLoaded(true));
     load().finally(() => setLoading(false));
@@ -268,7 +292,9 @@ export const EnrichmentSettingsView: React.FC<Props> = ({ apiService, onToast })
   const save = async () => {
     try {
       setSaving(true);
-      const res = await apiService.saveEnrichmentSettings({ sources: sources.map(toPayload) });
+      const res = await apiService.saveEnrichmentSettings(auto ? { sources: sources.map(toPayload), auto } : { sources: sources.map(toPayload) });
+      setAuto(res.auto || null);
+      if (res.auto) loadAutoStatus();
       setSources(res.sources.map((source) => ({ ...source, apiKey: '' })));
       setSavedIds(res.sources.map((source) => source.id));
       setEncryptionConfigured(res.encryptionConfigured);
@@ -507,6 +533,113 @@ export const EnrichmentSettingsView: React.FC<Props> = ({ apiService, onToast })
         </EuiButton>
       </SettingsFormActions>
       </EuiPanel>
+
+      {auto && (
+        <>
+          <EuiSpacer size="m" />
+          <EuiPanel hasBorder hasShadow={false} paddingSize="m" className="wamEnrichmentAutoPanel" data-test-subj="wamEnrichmentAuto">
+            <EuiTitle size="xs">
+              <h4>Automatic enrichment</h4>
+            </EuiTitle>
+            <EuiSpacer size="xs" />
+            <EuiText size="s" color="subdued">
+              <p>
+                Looks up the indicators of new records in the background, through the enabled sources above and their cache. Private and
+                reserved addresses are never sent. Automation rules with an enrichment verdict condition run when a verdict is stored.
+              </p>
+            </EuiText>
+            <EuiSpacer size="m" />
+            <EuiFlexGroup gutterSize="m" alignItems="center" responsive={false} wrap>
+              <EuiFlexItem grow={false}>
+                <EuiSwitch
+                  label={auto.enabled ? 'On' : 'Off'}
+                  checked={auto.enabled}
+                  onChange={(e) => updateAuto({ enabled: e.target.checked })}
+                  data-test-subj="wamEnrichmentAutoEnabled"
+                />
+              </EuiFlexItem>
+              <EuiFlexItem>
+                <EuiText size="xs" color="subdued" data-test-subj="wamEnrichmentAutoStatus">
+                  <p>
+                    {autoStatus?.enabled === false
+                      ? 'The job is switched off in opensearch_dashboards.yml (wazuh_alert_manager.enrichment.auto.enabled).'
+                      : !autoStatus?.status?.last_tick_at
+                      ? 'The job has not run yet.'
+                      : `Last run ${new Date(autoStatus.status.last_tick_at).toLocaleString()}: ${autoStatus.status.records} record${autoStatus.status.records === 1 ? '' : 's'}, ${autoStatus.status.looked_up} lookup${autoStatus.status.looked_up === 1 ? '' : 's'}, ${autoStatus.status.cache_hits} from cache, ${autoStatus.status.stamped} with a verdict. About ${autoStatus.status.backlog} waiting${autoStatus.status.capped ? ' (the lookup budget was used up)' : ''}.`}
+                  </p>
+                </EuiText>
+              </EuiFlexItem>
+              <EuiFlexItem grow={false}>
+                <EuiButtonEmpty size="xs" iconType="refresh" onClick={loadAutoStatus}>
+                  Refresh
+                </EuiButtonEmpty>
+              </EuiFlexItem>
+            </EuiFlexGroup>
+            {!!autoStatus?.status?.errors?.length && (
+              <>
+                <EuiSpacer size="s" />
+                <EuiCallOut size="s" color="warning" iconType="alert" title="Recent lookup errors">
+                  <p>{autoStatus.status.errors.slice(-3).map((entry) => entry.message).join('; ')}</p>
+                </EuiCallOut>
+              </>
+            )}
+            <EuiSpacer size="m" />
+            <EuiFlexGroup gutterSize="m" wrap>
+              <EuiFlexItem>
+                <EuiFormRow fullWidth label="Minimum severity" helpText="Level bands on Wazuh 4.x, severity labels on 5.0.">
+                  <EuiSelect
+                    fullWidth
+                    options={AUTO_SEVERITY_OPTIONS}
+                    value={auto.minSeverity}
+                    onChange={(e) => updateAuto({ minSeverity: e.target.value as EnrichmentAutoSeverityBand })}
+                    aria-label="Minimum severity"
+                  />
+                </EuiFormRow>
+              </EuiFlexItem>
+              <EuiFlexItem>
+                <EuiFormRow fullWidth label="Lookups per run" helpText={`Lookups that ask a source, per run. 1 to ${ENRICHMENT_AUTO_MAX_LOOKUPS_PER_TICK}. Cached answers do not count.`}>
+                  <EuiFieldNumber
+                    fullWidth
+                    min={1}
+                    max={ENRICHMENT_AUTO_MAX_LOOKUPS_PER_TICK}
+                    value={auto.maxLookupsPerTick}
+                    onChange={(e) => updateAuto({ maxLookupsPerTick: Number(e.target.value) })}
+                    aria-label="Lookups per run"
+                  />
+                </EuiFormRow>
+              </EuiFlexItem>
+              <EuiFlexItem>
+                <EuiFormRow fullWidth label="Maximum record age (minutes)" helpText={`Older records are left alone. 5 to ${ENRICHMENT_AUTO_MAX_AGE_MINUTES}.`}>
+                  <EuiFieldNumber
+                    fullWidth
+                    min={5}
+                    max={ENRICHMENT_AUTO_MAX_AGE_MINUTES}
+                    value={auto.maxAgeMinutes}
+                    onChange={(e) => updateAuto({ maxAgeMinutes: Number(e.target.value) })}
+                    aria-label="Maximum record age (minutes)"
+                  />
+                </EuiFormRow>
+              </EuiFlexItem>
+            </EuiFlexGroup>
+            <EuiFormRow fullWidth label="Indicator types" helpText="A type is only looked up when an enabled source supports it.">
+              <EuiCheckboxGroup
+                options={AUTO_TYPE_OPTIONS}
+                idToSelectedMap={auto.indicatorTypes.reduce<Record<string, boolean>>((map, type) => ({ ...map, [`auto-${type}`]: true }), {})}
+                onChange={(id) => {
+                  const type = id.replace(/^auto-/, '') as EnrichmentLookupType;
+                  const current = new Set(auto.indicatorTypes);
+                  if (current.has(type)) current.delete(type);
+                  else current.add(type);
+                  updateAuto({ indicatorTypes: ENRICHMENT_LOOKUP_TYPES.filter((t) => current.has(t)) });
+                }}
+              />
+            </EuiFormRow>
+            <EuiText size="xs" color="subdued">
+              <p>Saved with &quot;Save enrichment settings&quot;. Each automatic lookup is audited on the record as system:enrichment.</p>
+            </EuiText>
+          </EuiPanel>
+        </>
+      )}
 
       {editing && (
         <>

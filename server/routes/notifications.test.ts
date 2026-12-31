@@ -11,7 +11,10 @@ import { invalidateNotificationSettingsCache } from '../lib/notifications/settin
 import { setNotificationDispatcherRuntime } from '../lib/notifications/dispatcher';
 import { NOTIFICATION_REDACTED_ERROR, defineNotificationRoutes, outboxQuerySchema, runChannelTest, testPayload } from './notifications';
 
-jest.mock('../lib/authorization', () => ({ requirePluginAdmin: jest.fn() }));
+// The redacted-vs-full views ask for the `settings.notifications` capability; the
+// state-changing routes keep their in-handler administrator check (authorized by
+// the capability guard in production).
+jest.mock('../lib/authorization', () => ({ requirePluginAdmin: jest.fn(), hasCapability: jest.fn() }));
 jest.mock('../lib/notifications/transports', () => {
   const actual = jest.requireActual('../lib/notifications/transports');
   return { ...actual, sendWebhook: jest.fn(), sendIndexerChannel: jest.fn() };
@@ -19,6 +22,7 @@ jest.mock('../lib/notifications/transports', () => {
 
 /* eslint-disable @typescript-eslint/no-var-requires */
 const requirePluginAdmin: jest.Mock = require('../lib/authorization').requirePluginAdmin;
+const hasCapability: jest.Mock = require('../lib/authorization').hasCapability;
 const sendWebhook: jest.Mock = require('../lib/notifications/transports').sendWebhook;
 const sendIndexerChannel: jest.Mock = require('../lib/notifications/transports').sendIndexerChannel;
 /* eslint-enable @typescript-eslint/no-var-requires */
@@ -93,6 +97,8 @@ describe('notification routes', () => {
     process.env[ENCRYPTION_KEY_ENV_VAR] = KEY;
     invalidateNotificationSettingsCache();
     requirePluginAdmin.mockReset();
+    hasCapability.mockReset();
+    hasCapability.mockResolvedValue(true);
     requirePluginAdmin.mockResolvedValue({ name: 'admin', source: 'security_plugin', securityRoles: ['all_access'] });
     sendWebhook.mockReset();
     sendIndexerChannel.mockReset();
@@ -134,8 +140,10 @@ describe('notification routes', () => {
     expect(JSON.stringify(adminRead.body)).not.toContain('ciphertext');
     expect(adminRead.body).toMatchObject({ enabled: true, encryptionConfigured: true, egressAllowedHosts: [], wazuhMajor: 4 });
     expect(adminRead.body.redacted).toBeUndefined();
+    expect(hasCapability).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'settings.notifications');
 
     requirePluginAdmin.mockImplementation(async () => forbidden());
+    hasCapability.mockResolvedValue(false);
     const read = await r.getSettings[1](contextWith(client), {}, res);
     expect(read.kind).toBe('ok');
     expect(read.body).toMatchObject({ enabled: true, encryptionConfigured: true, wazuhMajor: 4, redacted: true });
@@ -151,7 +159,7 @@ describe('notification routes', () => {
     expect(text).not.toContain('abc123');
 
     // A non-403 failure of the identity check is not silently a "non-admin".
-    requirePluginAdmin.mockRejectedValueOnce(Object.assign(new Error('security plugin unavailable'), { statusCode: 502 }));
+    hasCapability.mockRejectedValueOnce(Object.assign(new Error('security plugin unavailable'), { statusCode: 502 }));
     expect((await r.getSettings[1](contextWith(client), {}, res)).kind).toBe('customError');
 
     expect((await r.putSettings[1](contextWith(client), { body: { enabled: false, channels: [] } }, res)).kind).toBe('forbidden');
@@ -310,6 +318,8 @@ describe('notification outbox routes (step 1.2)', () => {
 
   beforeEach(() => {
     requirePluginAdmin.mockReset();
+    hasCapability.mockReset();
+    hasCapability.mockResolvedValue(true);
     requirePluginAdmin.mockResolvedValue({ name: 'admin', source: 'security_plugin', securityRoles: ['all_access'] });
     setNotificationDispatcherRuntime({ notifications: { dispatcher: { enabled: true, tickSeconds: 5 } } } as any);
   });
@@ -354,6 +364,7 @@ describe('notification outbox routes (step 1.2)', () => {
 
   test('GET outbox redacts the recorded error and the claim holder for non-administrators (the role hint of a 403 is kept)', async () => {
     requirePluginAdmin.mockImplementation(forbidden);
+    hasCapability.mockResolvedValue(false);
     const r = outboxRoutes();
     const client = outboxClient({
       n1: entry('n1', { last_error: 'Request to hooks.internal.example timed out', last_status_code: null, claimed_by: 'host-1-abcd', claimed_at: NOW }),
@@ -387,6 +398,7 @@ describe('notification outbox routes (step 1.2)', () => {
     const missing = await r.one[1](contextWith(client), { params: { id: 'nope' } }, response());
     expect(missing.kind).toBe('notFound');
     requirePluginAdmin.mockImplementation(forbidden);
+    hasCapability.mockResolvedValue(false);
     const denied = await r.one[1](contextWith(client), { params: { id: 'n1' } }, response());
     expect(denied.kind).toBe('forbidden');
     expect(client.get).toHaveBeenCalledTimes(2);
@@ -414,6 +426,7 @@ describe('notification outbox routes (step 1.2)', () => {
     expect(missing.kind).toBe('notFound');
 
     requirePluginAdmin.mockImplementation(forbidden);
+    hasCapability.mockResolvedValue(false);
     const denied = await r.retry[1](contextWith(client), { params: { id: 'dead1' } }, response());
     expect(denied.kind).toBe('forbidden');
   });
@@ -431,6 +444,7 @@ describe('notification outbox routes (step 1.2)', () => {
       counts: { pending: 0, sending: 0, sent: 5, failed: 2, dead: 0 },
     });
     requirePluginAdmin.mockImplementation(forbidden);
+    hasCapability.mockResolvedValue(false);
     const user = await r.status[1](contextWith(client), {}, response());
     expect(user.kind).toBe('ok');
     expect(user.body.status.holder).toBeUndefined();

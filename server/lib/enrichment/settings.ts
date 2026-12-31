@@ -1,4 +1,10 @@
 import {
+  ENRICHMENT_AUTO_DEFAULT_MAX_AGE_MINUTES,
+  ENRICHMENT_AUTO_DEFAULT_MAX_LOOKUPS_PER_TICK,
+  ENRICHMENT_AUTO_DEFAULT_MIN_SEVERITY,
+  ENRICHMENT_AUTO_MAX_AGE_MINUTES,
+  ENRICHMENT_AUTO_MAX_LOOKUPS_PER_TICK,
+  ENRICHMENT_AUTO_SEVERITY_BANDS,
   ENRICHMENT_DEFAULT_CACHE_TTL_SECONDS,
   ENRICHMENT_DEFAULT_TIMEOUT_MS,
   ENRICHMENT_KIND_CAPABILITIES,
@@ -12,7 +18,14 @@ import {
   TARGET_WAZUH_MAJOR,
   WAZUH_CTI_LOCAL_SOURCE_ID,
 } from '../../../common';
-import type { EnrichmentLookupType, EnrichmentSource, EnrichmentSourceKind, EnrichmentVerdict } from '../../../common';
+import type {
+  EnrichmentAutoSettings,
+  EnrichmentAutoSeverityBand,
+  EnrichmentLookupType,
+  EnrichmentSource,
+  EnrichmentSourceKind,
+  EnrichmentVerdict,
+} from '../../../common';
 import { validateEgressUrl } from '../egress/url_policy';
 import { defineSettingsDoc, typedError } from '../plugin_settings';
 
@@ -25,6 +38,10 @@ import { defineSettingsDoc, typedError } from '../plugin_settings';
  * toggles it: `withBuiltInSources` synthesises it on every read so a 5.0
  * build has it enabled out of the box and a 4.x build can switch it on when
  * the catalog index happens to exist.
+ *
+ * `auto` (v3.1) configures the automatic enrichment job. It is optional in
+ * the stored document: a document saved before v3.1 reads as the defaults
+ * (disabled).
  */
 
 /** Stored shape: `EnrichmentSource` plus the encrypted secret. */
@@ -34,6 +51,18 @@ export interface StoredEnrichmentSource extends Omit<EnrichmentSource, 'apiKeyCo
 
 export interface EnrichmentSettingsDoc {
   sources: StoredEnrichmentSource[];
+  auto?: EnrichmentAutoSettings;
+}
+
+/** Automatic enrichment as it is before an administrator ever saved it: off. */
+export function defaultEnrichmentAutoSettings(): EnrichmentAutoSettings {
+  return {
+    enabled: false,
+    minSeverity: ENRICHMENT_AUTO_DEFAULT_MIN_SEVERITY,
+    indicatorTypes: [...ENRICHMENT_LOOKUP_TYPES],
+    maxLookupsPerTick: ENRICHMENT_AUTO_DEFAULT_MAX_LOOKUPS_PER_TICK,
+    maxAgeMinutes: ENRICHMENT_AUTO_DEFAULT_MAX_AGE_MINUTES,
+  };
 }
 
 /** Indicator types each kind can answer (single table in common/constants.ts, shared with the settings tab). */
@@ -183,6 +212,36 @@ function normaliseSource(raw: any, index: number): StoredEnrichmentSource {
   return source;
 }
 
+/**
+ * Validate and normalise the `auto` block. Absent or null means the defaults;
+ * numbers are clamped to their bounds, an unknown band or indicator type is
+ * refused, and the job cannot be enabled without an indicator type.
+ */
+export function normaliseEnrichmentAuto(raw: unknown): EnrichmentAutoSettings {
+  const defaults = defaultEnrichmentAutoSettings();
+  if (raw === undefined || raw === null) return defaults;
+  if (typeof raw !== 'object' || Array.isArray(raw)) bad('auto must be an object.');
+  const input = raw as Record<string, unknown>;
+  const minSeverity = input.minSeverity === undefined ? defaults.minSeverity : (String(input.minSeverity) as EnrichmentAutoSeverityBand);
+  if (!(ENRICHMENT_AUTO_SEVERITY_BANDS as readonly string[]).includes(minSeverity)) {
+    bad(`Automatic enrichment: the minimum severity must be one of ${ENRICHMENT_AUTO_SEVERITY_BANDS.join(', ')}.`);
+  }
+  const requested: unknown[] = Array.isArray(input.indicatorTypes) ? input.indicatorTypes : defaults.indicatorTypes;
+  for (const type of requested) {
+    if (!TYPES.has(String(type))) bad(`Automatic enrichment: unsupported indicator type "${String(type)}".`);
+  }
+  const indicatorTypes = ENRICHMENT_LOOKUP_TYPES.filter((type) => requested.includes(type)) as EnrichmentLookupType[];
+  const enabled = input.enabled === true;
+  if (enabled && indicatorTypes.length === 0) bad('Automatic enrichment: select at least one indicator type.');
+  return {
+    enabled,
+    minSeverity,
+    indicatorTypes,
+    maxLookupsPerTick: clampInt(input.maxLookupsPerTick, defaults.maxLookupsPerTick, 1, ENRICHMENT_AUTO_MAX_LOOKUPS_PER_TICK),
+    maxAgeMinutes: clampInt(input.maxAgeMinutes, defaults.maxAgeMinutes, 5, ENRICHMENT_AUTO_MAX_AGE_MINUTES),
+  };
+}
+
 /** Validate and normalise the merged document (secrets are not present here). */
 export function normaliseEnrichmentSettings(doc: EnrichmentSettingsDoc): EnrichmentSettingsDoc {
   const list = Array.isArray(doc?.sources) ? doc.sources : [];
@@ -194,7 +253,9 @@ export function normaliseEnrichmentSettings(doc: EnrichmentSettingsDoc): Enrichm
     seen.add(source.id);
     return source;
   });
-  return { sources };
+  // Written only once it exists in the document, so a pre-v3.1 document that
+  // is saved again without the block stays byte-identical.
+  return doc?.auto === undefined || doc.auto === null ? { sources } : { sources, auto: normaliseEnrichmentAuto(doc.auto) };
 }
 
 export const enrichmentSettings = defineSettingsDoc<EnrichmentSettingsDoc>({

@@ -231,6 +231,14 @@ function alertClient(alertSource: any, settings: any | null = null) {
     // Sibling verdict search (term threat.sibling_of): none in these tests.
     return { body: { hits: { hits: [] } } };
   });
+  // The conflict retry re-reads the record with a realtime GET on its index.
+  const metaGet = base.get;
+  base.get = jest.fn(async (req: any) => {
+    if (req.index === ALERT_INDEX) {
+      return { body: { _id: 'alert-1', _index: ALERT_INDEX, found: true, _source: { ...doc.source }, _seq_no: doc.seqNo, _primary_term: doc.primaryTerm } };
+    }
+    return metaGet(req);
+  });
   base.update = jest.fn(async (req: any) => {
     if (req.if_seq_no !== undefined && (req.if_seq_no !== doc.seqNo || req.if_primary_term !== doc.primaryTerm)) {
       throw Object.assign(new Error('version conflict'), { meta: { statusCode: 409 } });
@@ -433,5 +441,98 @@ describe('per-alert enrichment lookup (stored on the alert)', () => {
     expect(out.kind).toBe('customError');
     expect(out.body.message).toMatch(/managed family/);
     expect(client.update).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// v3.1: automatic enrichment settings + status
+// ---------------------------------------------------------------------------
+
+describe('automatic enrichment on the enrichment routes (v3.1)', () => {
+  const DEFAULT_AUTO = { enabled: false, minSeverity: 'high', indicatorTypes: ['ip', 'domain', 'url', 'hash'], maxLookupsPerTick: 20, maxAgeMinutes: 60 };
+  const find = (method: 'get' | 'put', path: string) => {
+    const router: any = { get: jest.fn(), post: jest.fn(), put: jest.fn() };
+    defineEnrichmentRoutes(router);
+    const registration = router[method].mock.calls.find(([config]: any[]) => config.path === `${API_ROOT}${path}`);
+    expect(registration).toBeDefined();
+    return registration as [any, any];
+  };
+
+  beforeEach(() => {
+    process.env[ENCRYPTION_KEY_ENV_VAR] = KEY;
+    requirePluginAdmin.mockReset();
+    requirePluginAdmin.mockResolvedValue({ name: 'admin', source: 'security_plugin', securityRoles: ['all_access'] });
+  });
+  afterAll(() => {
+    delete process.env[ENCRYPTION_KEY_ENV_VAR];
+  });
+
+  test('settings saved before v3.1 read as the defaults (off) and a PUT without the block does not add it', async () => {
+    const client = clientWith({ sources: [] });
+    const read = await find('get', '/enrichment/settings')[1](contextWith(client), {}, response());
+    expect(read.body.auto).toEqual(DEFAULT_AUTO);
+    const saved = await find('put', '/enrichment/settings')[1](contextWith(client), { body: { sources: [] } }, response());
+    expect(saved.body.auto).toEqual(DEFAULT_AUTO);
+    expect(client.index.mock.calls[0][0].body.auto).toBeUndefined();
+  });
+
+  testUnlessOsd2197('PUT body schema accepts the auto block and forbids unknown keys / bad enums', () => {
+    const body = find('put', '/enrichment/settings')[0].validate.body;
+    expect(body.validate({ sources: [], auto: { enabled: true, minSeverity: 'critical', indicatorTypes: ['ip'], maxLookupsPerTick: 5, maxAgeMinutes: 30 } }).auto.enabled).toBe(true);
+    expect(body.validate({ sources: [] }).auto).toBeUndefined();
+    expect(() => body.validate({ sources: [], auto: { enabled: true, minSeverity: 'urgent' } })).toThrow();
+    expect(() => body.validate({ sources: [], auto: { enabled: true, indicatorTypes: ['email'] } })).toThrow();
+    expect(() => body.validate({ sources: [], auto: { enabled: true, tickSeconds: 5 } })).toThrow();
+  });
+
+  test('PUT stores the clamped block, keeps it across a later sources-only save, and rejects an enabled job without a type', async () => {
+    const client = clientWith(null);
+    const put = find('put', '/enrichment/settings')[1];
+    const saved = await put(
+      contextWith(client),
+      { body: { sources: [], auto: { enabled: true, minSeverity: 'medium', indicatorTypes: ['hash', 'ip'], maxLookupsPerTick: 5000, maxAgeMinutes: 30 } } },
+      response()
+    );
+    expect(saved.kind).toBe('ok');
+    expect(saved.body.auto).toEqual({ enabled: true, minSeverity: 'medium', indicatorTypes: ['ip', 'hash'], maxLookupsPerTick: 200, maxAgeMinutes: 30 });
+    expect(client.index.mock.calls[0][0].body.auto).toEqual(saved.body.auto);
+
+    const later = await put(contextWith(client), { body: { sources: [] } }, response());
+    expect(later.body.auto).toEqual(saved.body.auto);
+
+    const bad = await put(contextWith(client), { body: { sources: [], auto: { enabled: true, indicatorTypes: [] } } }, response());
+    expect(bad.kind).toBe('badRequest');
+    expect(bad.body.message).toMatch(/at least one indicator type/);
+  });
+
+  test('GET /enrichment/auto/status is admin-only and reports the settings, the replica switch and the last tick', async () => {
+    const [config, handler] = find('get', '/enrichment/auto/status');
+    expect(config.validate).toBe(false);
+    requirePluginAdmin.mockImplementationOnce(async () => forbidden());
+    expect((await handler(contextWith(clientWith(null)), {}, response())).kind).toBe('forbidden');
+
+    const never = await handler(contextWith(clientWith(null)), {}, response());
+    expect(never.kind).toBe('ok');
+    expect(never.body).toEqual({ enabled: null, tickSeconds: 30, settings: DEFAULT_AUTO, status: null });
+
+    const client: any = {
+      get: jest.fn(async (req: any) => {
+        if (req.id === 'enrichment_auto_status') {
+          return { body: { _source: {
+            document_type: 'enrichment_auto_status', last_tick_at: '2026-09-01T12:00:00.000Z', holder: 'host-1', records: 4, looked_up: 3, cache_hits: 1,
+            stamped: 2, errors: [{ at: '2026-09-01T12:00:00.000Z', message: 'ip lookup: source "abuse" failed' }], backlog: 7, capped: true,
+            cursor: [1, 'a'], settings_key: 'x', retries: [{ alert_uid: 'a', attempts: 1 }],
+          } } };
+        }
+        return { body: { _source: { sources: [], auto: { ...DEFAULT_AUTO, enabled: true } } } };
+      }),
+    };
+    const ran = await handler(contextWith(client), {}, response());
+    expect(ran.body.settings.enabled).toBe(true);
+    // The job's cursor, holder and retry list stay server-side.
+    expect(ran.body.status).toEqual({
+      last_tick_at: '2026-09-01T12:00:00.000Z', records: 4, looked_up: 3, cache_hits: 1, stamped: 2,
+      errors: [{ at: '2026-09-01T12:00:00.000Z', message: 'ip lookup: source "abuse" failed' }], backlog: 7, capped: true,
+    });
   });
 });

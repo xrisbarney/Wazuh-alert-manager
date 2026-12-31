@@ -21,6 +21,7 @@ import {
   EuiFlexGroup,
   EuiFlexItem,
   EuiToolTip,
+  EuiLink,
   EuiModal,
   EuiModalHeader,
   EuiModalHeaderTitle,
@@ -52,11 +53,12 @@ import {
 } from './indicator_list';
 import { EnrichmentLookupControls, EnrichmentVerdictBadges, ctiExplorerUrlFor, isLookupableIndicator, lookupKey, useEnrichmentLookups } from './enrichment_panel';
 import { AlertsApiService, CaseReportFormat, downloadBlob } from '../services/api';
-import { StatusBadge, CaseSeverityBadge, CASE_SEVERITY_OPTIONS, DispositionBadge } from './status_badge';
+import { StatusBadge, SeverityBadge, CaseSeverityBadge, CASE_SEVERITY_OPTIONS, DispositionBadge } from './status_badge';
 import { CaseFlyoutNav, CaseSectionId, isCaseSectionId, useCaseNavCollapsed } from './case_flyout_nav';
 import { MetaGrid, MetaGroup, MetaRow } from './meta_grid';
 import { CloseCaseDialog, CloseOutcome } from './close_case_dialog';
-import { statusLabel, formatAbsolute } from '../design';
+import { statusLabel, formatAbsolute, severityBand, shortRuleId } from '../design';
+import { QueueTimestamp } from './queue_chrome';
 import { SlaDue } from './sla_due';
 import { SlaEscalated } from './sla_escalated';
 import { CommentsThread } from './comments_thread';
@@ -76,6 +78,7 @@ import {
 } from './asset_context_chips';
 import { AttachmentsTab } from './attachments_tab';
 import { CaseTasksChip, CaseTasksTab, tasksChipLabel } from './case_tasks_tab';
+import { lockReason, usePermissions } from '../permissions';
 import { CaseTimelineTab } from './case_timeline_tab';
 
 interface Props {
@@ -167,6 +170,11 @@ export const CaseFlyout: React.FC<Props> = ({ caseId, apiService, onClose, onErr
   const [reportBusy, setReportBusy] = useState(false);
   const [closeConfirm, setCloseConfirm] = useState<{ openAlerts: Alert[]; excluded: Set<string> } | null>(null);
   const [canManageLifecycle, setCanManageLifecycle] = useState(false);
+  // A viewer with the read-only role sees the case with every edit control locked.
+  const permissions = usePermissions();
+  const { readOnly, can } = permissions;
+  const canEditCase = can('cases.edit');
+  const canCloseCase = can('cases.close');
   const [holdAlert, setHoldAlert] = useState<(Alert & { _evidence?: any }) | null>(null);
   const [holdReason, setHoldReason] = useState('');
   const [evidenceDetail, setEvidenceDetail] = useState<any>(null);
@@ -401,6 +409,16 @@ export const CaseFlyout: React.FC<Props> = ({ caseId, apiService, onClose, onErr
       .map((id) => loaded.get(id) || (hops.has(id) ? hopToLinkedAlert(hops.get(id)!) : null))
       .filter((a): a is LinkedAlert => Boolean(a));
   }, [linkedFilter, alerts, graph]);
+
+  // Status split of the rows the Linked table shows, for its summary line.
+  const linkedStatusCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const alert of filteredAlerts ?? alerts) {
+      const status = alert._source?.status;
+      if (status) counts.set(status, (counts.get(status) || 0) + 1);
+    }
+    return ['open', 'in_progress', 'closed'].filter((status) => counts.has(status)).map((status) => [status, counts.get(status)!] as [string, number]);
+  }, [filteredAlerts, alerts]);
 
   // Asset context (step 6.4b, moved into the Assets section in 11.4): one
   // collapsible row per distinct agent among every loaded evidence page (not
@@ -774,7 +792,7 @@ export const CaseFlyout: React.FC<Props> = ({ caseId, apiService, onClose, onErr
                     Cancel / Save), then the read-only record facts as a grouped meta grid;
                     Status / Severity / Assigned to are only shown once, as the controls. */}
                 <EuiFormRow label="Title" fullWidth>
-                  <EuiFieldText fullWidth value={title} onChange={(e) => setTitle(e.target.value)} data-test-subj="wamCaseEditTitle" />
+                  <EuiFieldText fullWidth value={title} onChange={(e) => setTitle(e.target.value)} disabled={!canEditCase} data-test-subj="wamCaseEditTitle" />
                 </EuiFormRow>
                 <EuiSpacer size="m" />
                 <EuiFlexGroup gutterSize="m" responsive={false} wrap className="wamCaseFormGrid">
@@ -786,7 +804,7 @@ export const CaseFlyout: React.FC<Props> = ({ caseId, apiService, onClose, onErr
                         options={CASE_SEVERITY_OPTIONS.map((o) => ({ id: o.value, label: o.text }))}
                         idSelected={caseDoc.severity}
                         onChange={(id) => update({ severity: id as Case['severity'] })}
-                        isDisabled={busy}
+                        isDisabled={busy || !canEditCase}
                       />
                     </EuiFormRow>
                   </EuiFlexItem>
@@ -797,13 +815,14 @@ export const CaseFlyout: React.FC<Props> = ({ caseId, apiService, onClose, onErr
                         buttonSize="compressed"
                         color="primary"
                         options={[
-                          { id: 'open', label: 'Open' },
-                          { id: 'in_progress', label: 'In progress' },
-                          { id: 'closed', label: 'Closed' },
+                          // Closing is its own capability; the current status always stays visible.
+                          { id: 'open', label: 'Open', isDisabled: !canEditCase && caseDoc.status !== 'open' ? true : undefined },
+                          { id: 'in_progress', label: 'In progress', isDisabled: !canEditCase && caseDoc.status !== 'in_progress' ? true : undefined },
+                          { id: 'closed', label: 'Closed', isDisabled: !canCloseCase && caseDoc.status !== 'closed' ? true : undefined },
                         ]}
                         idSelected={caseDoc.status}
                         onChange={(id) => requestStatusChange(id as Case['status'])}
-                        isDisabled={busy}
+                        isDisabled={busy || (!canEditCase && !canCloseCase)}
                       />
                     </EuiFormRow>
                   </EuiFlexItem>
@@ -815,13 +834,14 @@ export const CaseFlyout: React.FC<Props> = ({ caseId, apiService, onClose, onErr
                         onChange={(assignee) => update({ assignedTo: assignee })}
                         compressed={false}
                         fullWidth
+                        isDisabled={!canEditCase}
                       />
                     </EuiFormRow>
                   </EuiFlexItem>
                 </EuiFlexGroup>
                 <EuiSpacer size="m" />
                 <EuiFormRow label="Description" fullWidth>
-                  <EuiTextArea fullWidth value={description} onChange={(e) => setDescription(e.target.value)} rows={3} data-test-subj="wamCaseEditDescription" />
+                  <EuiTextArea fullWidth value={description} onChange={(e) => setDescription(e.target.value)} rows={3} disabled={!canEditCase} data-test-subj="wamCaseEditDescription" />
                 </EuiFormRow>
                 <EuiSpacer size="m" />
                 <EuiFlexGroup justifyContent="flexEnd" gutterSize="s" responsive={false}>
@@ -886,7 +906,7 @@ export const CaseFlyout: React.FC<Props> = ({ caseId, apiService, onClose, onErr
               <div>
                 {linkedFilter && filteredAlerts && (
                   <>
-                    <EuiCallOut size="s" iconType="filter" title={`Showing ${filteredAlerts.length.toLocaleString()} of ${evidenceTotal.toLocaleString()} alerts linked to ${linkedFilter.label}`}>
+                    <EuiCallOut size="s" iconType="filter" title={`Showing ${filteredAlerts.length.toLocaleString()} of ${evidenceTotal.toLocaleString()} ${terms.units} linked to ${linkedFilter.label}`}>
                       <EuiButtonEmpty size="xs" flush="left" onClick={() => setLinkedFilter(null)}>
                         Clear filter
                       </EuiButtonEmpty>
@@ -894,56 +914,125 @@ export const CaseFlyout: React.FC<Props> = ({ caseId, apiService, onClose, onErr
                     <EuiSpacer size="s" />
                   </>
                 )}
-                <EuiBasicTable
+                <EuiFlexGroup alignItems="center" justifyContent="spaceBetween" gutterSize="s" responsive={false} className="wamLinkedHeader">
+                  <EuiFlexItem grow={false}>
+                    <EuiText size="s" data-test-subj="wamLinkedSummary">
+                      <strong>{evidenceTotal.toLocaleString()}</strong> linked {evidenceTotal === 1 ? terms.unit : terms.units}
+                    </EuiText>
+                  </EuiFlexItem>
+                  {linkedStatusCounts.length > 0 && (
+                    <EuiFlexItem grow={false}>
+                      <span className="wamLinkedHeader__counts">
+                        {linkedStatusCounts.map(([status, count]) => (
+                          <span key={status} className="wamLinkedHeader__count">
+                            <StatusBadge status={status as any} /> {count.toLocaleString()}
+                          </span>
+                        ))}
+                        {evidenceTotal > alerts.length && !filteredAlerts ? <span className="wamTableSecondary">on this page</span> : null}
+                      </span>
+                    </EuiFlexItem>
+                  )}
+                </EuiFlexGroup>
+                <EuiSpacer size="s" />
+                <EuiBasicTable<LinkedAlert>
+                  className="wamLinkedTable"
+                  data-test-subj="wamLinkedTable"
+                  compressed
+                  responsive={false}
+                  tableLayout="fixed"
                   items={filteredAlerts ? filteredAlerts.slice(safeFilterPage * FILTER_PAGE, (safeFilterPage + 1) * FILTER_PAGE) : alerts}
+                  noItemsMessage={`No ${terms.units} are linked to this case yet. Add some below.`}
+                  rowProps={(alert: LinkedAlert) => ({
+                    className: `wamLinkedTable__row wamLinkedTable__row--${severityBand(alert._source.rule?.level as number, alert._source.severity_label)}`,
+                    'data-test-subj': 'wamLinkedRow',
+                  })}
                   columns={[
                     {
-                      field: '_source',
-                      name: 'Timestamp',
-                      render: (v: Alert['_source']) => formatAbsolute(v['@timestamp']),
+                      name: terms.Unit,
+                      render: (alert: LinkedAlert) => {
+                        const v = alert._source;
+                        const description = v.rule?.description || 'Unknown rule';
+                        return (
+                          <div className="wamTablePrimary">
+                            <strong title={description}>
+                              <EuiLink color="text" onClick={() => viewEvidence(alert)} data-test-subj="wamLinkedOpen">
+                                {description}
+                              </EuiLink>
+                            </strong>
+                            <span className="wamTableSecondary" title={v.rule?.id ? `Rule ${v.rule.id}` : undefined}>
+                              {[v.agent?.name || null, v.rule?.id ? `Rule ${shortRuleId(v.rule.id)}` : null].filter(Boolean).join(' · ') || '—'}
+                            </span>
+                          </div>
+                        );
+                      },
                     },
-                    { field: '_source', name: 'Rule ID', width: '90px', render: (v: Alert['_source']) => v.rule?.id || '—' },
-                    { field: '_source', name: 'Agent', render: (v: Alert['_source']) => v.agent?.name || '—' },
                     {
-                      field: '_source',
+                      name: 'Severity',
+                      width: '92px',
+                      render: (alert: LinkedAlert) =>
+                        alert._source.rule?.level != null || alert._source.severity_label ? (
+                          <SeverityBadge level={alert._source.rule?.level as number} label={alert._source.severity_label} />
+                        ) : (
+                          <span className="wamTableSecondary">—</span>
+                        ),
+                    },
+                    {
                       name: 'Status',
-                      render: (v: Alert['_source']) => <StatusBadge status={v.status} />,
+                      width: '104px',
+                      render: (alert: LinkedAlert) => (alert._source.status ? <StatusBadge status={alert._source.status} /> : <span className="wamTableSecondary">—</span>),
                     },
                     {
-                      field: '_evidence',
                       name: 'Evidence',
-                      render: (v: any) => v ? (
-                        <EuiToolTip content={v.hold_reason || (v.archive_index ? `Trusted archive: ${v.archive_index}` : 'Live relationship snapshot')}>
-                          <EuiBadge color={v.hold_reason ? 'warning' : v.relationship_state === 'archived' ? 'primary' : v.relationship_state === 'purged' ? 'danger' : 'hollow'}>
-                            {v.hold_reason ? 'Held' : v.relationship_state === 'archived' ? 'Archived' : v.relationship_state === 'purged' ? 'Purged snapshot' : v.relationship_state === 'legacy' ? 'Legacy link' : 'Live'}
-                          </EuiBadge>
-                        </EuiToolTip>
-                      ) : <EuiBadge color="hollow">Legacy link</EuiBadge>,
+                      width: '98px',
+                      render: (alert: LinkedAlert) => {
+                        const v = alert._evidence;
+                        return v ? (
+                          <EuiToolTip content={v.hold_reason || (v.archive_index ? `Trusted archive: ${v.archive_index}` : 'Live relationship snapshot')}>
+                            <EuiBadge color={v.hold_reason ? 'warning' : v.relationship_state === 'archived' ? 'primary' : v.relationship_state === 'purged' ? 'danger' : 'hollow'}>
+                              {v.hold_reason ? 'Held' : v.relationship_state === 'archived' ? 'Archived' : v.relationship_state === 'purged' ? 'Purged snapshot' : v.relationship_state === 'legacy' ? 'Legacy link' : 'Live'}
+                            </EuiBadge>
+                          </EuiToolTip>
+                        ) : (
+                          <EuiBadge color="hollow">Legacy link</EuiBadge>
+                        );
+                      },
                     },
-                    { field: '_source', name: 'Description', render: (v: Alert['_source']) => v.rule?.description || '—' },
+                    {
+                      name: 'When',
+                      width: '84px',
+                      render: (alert: LinkedAlert) => <QueueTimestamp value={alert._source['@timestamp']} />,
+                    },
                     {
                       name: 'Actions',
-                      actions: [
-                        {
-                          render: (alert: LinkedAlert) => (
-                            <>
-                              <EuiButtonIcon iconType="eye" aria-label="View evidence" onClick={() => viewEvidence(alert)} />
-                              {alert._evidence && canManageLifecycle && (
-                                <EuiButtonIcon
-                                  iconType={alert._evidence.hold_reason ? 'lockOpen' : 'lock'}
-                                  aria-label={alert._evidence.hold_reason ? 'Release evidence hold' : 'Set evidence hold'}
-                                  onClick={() => alert._evidence.hold_reason ? releaseHold(alert) : setHoldAlert(alert)}
-                                />
-                              )}
+                      width: canManageLifecycle && !readOnly ? '96px' : '68px',
+                      align: 'right',
+                      render: (alert: LinkedAlert) => (
+                        <span className="wamLinkedTable__actions">
+                          <EuiToolTip content={`Open ${terms.unit}`}>
+                            <EuiButtonIcon size="s" iconType="eye" aria-label="View evidence" onClick={() => viewEvidence(alert)} />
+                          </EuiToolTip>
+                          {alert._evidence && canManageLifecycle && !readOnly && (
+                            <EuiToolTip content={alert._evidence.hold_reason ? 'Release evidence hold' : 'Hold as evidence'}>
                               <EuiButtonIcon
-                                iconType="unlink"
-                                aria-label="Remove from case"
-                                onClick={() => update({ removeAlertIds: [alert._id] })}
+                                size="s"
+                                iconType={alert._evidence.hold_reason ? 'lockOpen' : 'lock'}
+                                aria-label={alert._evidence.hold_reason ? 'Release evidence hold' : 'Set evidence hold'}
+                                onClick={() => alert._evidence.hold_reason ? releaseHold(alert) : setHoldAlert(alert)}
                               />
-                            </>
-                          ),
-                        },
-                      ],
+                            </EuiToolTip>
+                          )}
+                          <EuiToolTip content="Remove from case">
+                            <EuiButtonIcon
+                              size="s"
+                              color="danger"
+                              iconType="unlink"
+                              aria-label="Remove from case"
+                              isDisabled={!canEditCase}
+                              onClick={() => update({ removeAlertIds: [alert._id] })}
+                            />
+                          </EuiToolTip>
+                        </span>
+                      ),
                     },
                   ]}
                 />
@@ -1019,15 +1108,19 @@ export const CaseFlyout: React.FC<Props> = ({ caseId, apiService, onClose, onErr
                     </>
                   )
                 )}
-                <EuiSpacer size="l" />
-                <AlertMultiPicker
-                  apiService={apiService}
-                  excludeIds={Array.from(new Set([...(caseDoc.alert_ids || []), ...alerts.map((alert) => alert._id)]))}
-                  onLinkSelected={(ids) => update({ addAlertIds: ids })}
-                  linking={busy}
-                  buttonLabel="Add to case"
-                  title="Add an existing alert to this case"
-                />
+                {canEditCase && (
+                  <>
+                    <EuiSpacer size="l" />
+                    <AlertMultiPicker
+                      apiService={apiService}
+                      excludeIds={Array.from(new Set([...(caseDoc.alert_ids || []), ...alerts.map((alert) => alert._id)]))}
+                      onLinkSelected={(ids) => update({ addAlertIds: ids })}
+                      linking={busy}
+                      buttonLabel="Add to case"
+                      title={`Add an existing ${terms.unit} to this case`}
+                    />
+                  </>
+                )}
               </div>
             ),
             'assets': (
@@ -1149,12 +1242,12 @@ export const CaseFlyout: React.FC<Props> = ({ caseId, apiService, onClose, onErr
                         </EuiButtonEmpty>
                       </EuiFlexItem>
                       <EuiFlexItem grow={false}>
-                        <EuiToolTip content="Look up every IP, domain, URL and hash through the configured enrichment sources (results are shown here and cached, not stored on the case)">
+                        <EuiToolTip content={lockReason(permissions, 'enrichment.lookup') || 'Look up every IP, domain, URL and hash through the configured enrichment sources (results are shown here and cached, not stored on the case)'}>
                           <EuiButton
                             size="s"
                             iconType="search"
                             isLoading={enrichmentLookups.runningAll}
-                            isDisabled={!indicators || !indicators.indicators.some((row) => isLookupableIndicator(row.type, row.value)) || Object.keys(enrichmentLookups.pending).length > 0}
+                            isDisabled={!can('enrichment.lookup') || !indicators || !indicators.indicators.some((row) => isLookupableIndicator(row.type, row.value)) || Object.keys(enrichmentLookups.pending).length > 0}
                             onClick={() => enrichmentLookups.runAll(indicators?.indicators || [])}
                             data-test-subj="wamCaseIndicatorsLookupAll"
                           >

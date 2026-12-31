@@ -5,7 +5,7 @@ import { API_ROOT, COMMENTS_INDEX, ACTIVITY_WRITE_ALIAS, CommentListResponse } f
 import { getCurrentUsername } from '../lib/opensearch';
 import { APPEND_HISTORY_SCRIPT_SOURCE, buildHistoryEntry } from '../lib/history';
 import { alertIndexOrThrow, resolveManagedDocuments } from '../lib/index_resolution';
-import { isPluginAdmin } from '../lib/authorization';
+import { hasCapability } from '../lib/authorization';
 import { trustedIdentity } from '../lib/identity';
 import { appendActivity } from '../lib/activity';
 import { resolveCase } from '../lib/case_index_resolution';
@@ -173,8 +173,9 @@ export function defineCommentRoutes(router: IRouter) {
         if (identity.source === 'anonymous') {
           return response.forbidden({ body: { message: 'A trusted identity is required to delete a comment.' } });
         }
-        if (location.source?.author !== identity.name && !isPluginAdmin(identity)) {
-          return response.forbidden({ body: { message: 'Only the comment author or a plugin administrator can delete it.' } });
+        // Someone else's comment needs the content.moderate capability.
+        if (location.source?.author !== identity.name && !(await hasCapability(context, request, 'content.moderate'))) {
+          return response.forbidden({ body: { message: 'Only the comment author or a user with the "Moderate content" capability can delete it.' } });
         }
         await client.delete({ index: location.index, id });
         await appendActivity(client, {

@@ -65,6 +65,31 @@ export const AUTOMATION_MAX_RULE_SNAPSHOT_BYTES = 1024 * 1024;
 export const AUTOMATION_ADMISSION_RECONCILE_BATCH = 100;
 export const AUTOMATION_BULK_MAX_ACTIONS = 500;
 export const AUTOMATION_BULK_MAX_BYTES = 5 * 1024 * 1024;
+// Re-admission (v3.1): already-projected records re-enter the automation queue
+// for a specific rule set, either through a rule backfill ("Run on existing
+// records") or after an enrichment verdict was stamped. One lease-held driver
+// per cluster admits them in small slices so live automation is never starved.
+export const AUTOMATION_READMISSION_LEASE_ID = 'automation_readmission';
+export const AUTOMATION_READMISSION_STATE_DOC_ID = 'automation_readmission_state';
+export const AUTOMATION_READMISSION_TICK_SECONDS = 5;
+/** Queue events one driver tick may admit per backfill run, and the run's outstanding ceiling before it waits. */
+export const AUTOMATION_READMISSION_SLICE = 200;
+/** How far the verdict sweep re-reads behind its cursor (a lookup stamps `enrichment.updated_at` with its start time). */
+export const AUTOMATION_VERDICT_SWEEP_OVERLAP_SECONDS = 300;
+export const AUTOMATION_VERDICT_SWEEP_PAGE = 500;
+export const RULE_BACKFILL_DOC_PREFIX = 'rule-backfill:';
+export const RULE_BACKFILL_DOCUMENT_TYPE = 'rule_backfill';
+export const RULE_BACKFILL_STATES = ['queued', 'running', 'done', 'failed'] as const;
+export const RULE_BACKFILL_MIN_HOURS = 1;
+export const RULE_BACKFILL_MAX_HOURS = 168;
+/** Windows the rules page offers (hours): last 1 h / 6 h / 24 h / 7 d. */
+export const RULE_BACKFILL_WINDOW_HOURS = [1, 6, 24, 168] as const;
+export const RULE_BACKFILL_DEFAULT_MAX_RECORDS = 2000;
+export const RULE_BACKFILL_MAX_RECORDS = 5000;
+/** Rule audit actions of a backfill run (activity index, target type `rule`). */
+export const RULE_BACKFILL_REQUESTED_ACTION = 'rule_backfill_requested';
+export const RULE_BACKFILL_FINISHED_ACTION = 'rule_backfill_finished';
+export const RULE_BACKFILL_ACTOR = 'system:automation';
 
 // Read-only migration inputs. They are never provisioned, mapped, deleted, or
 // targeted by normal v2 writes.
@@ -77,6 +102,26 @@ export const LEGACY_RULES_INDEX = 'wazuh-alert-manager-rules';
 export const API_ROOT = '/api/wazuh_alert_manager';
 
 export const ALERT_STATUSES = ['open', 'in_progress', 'closed'] as const;
+
+/** Most alert ids one `POST /alerts/bulk-update` accepts. */
+export const ALERT_BULK_UPDATE_MAX_IDS = 1000;
+
+// Queue grouping (`GET /alerts/groups`). Every dimension is a keyword that
+// both source families already project; `severity` groups on the common band
+// (common/severity.ts), and `technique` is multi-valued, so one record can
+// sit in several technique groups.
+export const ALERT_GROUP_BYS = ['rule', 'agent', 'srcip', 'severity', 'assignee', 'technique'] as const;
+export const ALERT_GROUP_SORTS = ['count', 'latest', 'severity'] as const;
+export const ALERT_GROUPS_DEFAULT_SIZE = 50;
+export const ALERT_GROUPS_MAX_SIZE = 200;
+export const ALERT_GROUP_BY_LABELS: Record<typeof ALERT_GROUP_BYS[number], string> = {
+  rule: 'Rule',
+  agent: 'Agent',
+  srcip: 'Source IP',
+  severity: 'Severity',
+  assignee: 'Assignee',
+  technique: 'Technique',
+};
 
 export const CASE_SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
 
@@ -243,6 +288,27 @@ export const MAX_ALERT_ENRICHMENT_ITEMS = 50;
 export const MAX_ALERT_ENRICHMENT_TAGS = 10;
 /** Queue filter values for `enrichment.worst_verdict` (the UI's `any` = no filter). */
 export const ENRICHMENT_VERDICT_FILTERS = ['malicious', 'suspicious', 'clean'] as const;
+// Automatic enrichment (v3.1): the optional `auto` block of the enrichment
+// settings document and the lease-based job that looks up recent records.
+export const ENRICHMENT_AUTO_LEASE_ID = 'enrichment_auto';
+export const ENRICHMENT_AUTO_STATUS_DOC_ID = 'enrichment_auto_status';
+export const ENRICHMENT_AUTO_STATUS_DOCUMENT_TYPE = 'enrichment_auto_status';
+/** Actor of the `enrichment_lookup` audit rows the job writes (on-demand lookups carry the analyst). */
+export const ENRICHMENT_AUTO_ACTOR = 'system:enrichment';
+export const ENRICHMENT_AUTO_SEVERITY_BANDS = ['informational', 'low', 'medium', 'high', 'critical'] as const;
+export const ENRICHMENT_AUTO_DEFAULT_MIN_SEVERITY = 'high';
+export const ENRICHMENT_AUTO_DEFAULT_MAX_LOOKUPS_PER_TICK = 20;
+export const ENRICHMENT_AUTO_MAX_LOOKUPS_PER_TICK = 200;
+export const ENRICHMENT_AUTO_DEFAULT_MAX_AGE_MINUTES = 60;
+export const ENRICHMENT_AUTO_MAX_AGE_MINUTES = 7 * 24 * 60;
+/** Records one tick reads, indicators it looks up per record, and attempts before an all-error record is dropped. */
+export const ENRICHMENT_AUTO_SCAN_PAGE = 100;
+export const ENRICHMENT_AUTO_MAX_INDICATORS_PER_RECORD = 5;
+export const ENRICHMENT_AUTO_MAX_ATTEMPTS = 3;
+export const ENRICHMENT_AUTO_MAX_RETRY_RECORDS = 200;
+/** A record is only picked once it has been projected for this long, so a not yet refreshed write is never skipped. */
+export const ENRICHMENT_AUTO_SETTLE_SECONDS = 30;
+export const ENRICHMENT_AUTO_STATUS_MAX_ERRORS = 10;
 
 // Asset criticality (step 6.4a): the settings document in META_INDEX and the
 // bounds every entry goes through. Matching precedence is fixed:
@@ -276,6 +342,13 @@ export const REPORT_RUN_MAX_ATTEMPTS = 3;
 /** Formats of `GET /reports/export` (step 10.3); PDF is the browser's Save as PDF from the print view of `html`. */
 export const REPORT_EXPORT_FORMATS = ['html', 'markdown', 'csv', 'json'] as const;
 export type ReportExportFormat = (typeof REPORT_EXPORT_FORMATS)[number];
+/**
+ * ATT&CK coverage report (`GET /reports/mitre`): techniques returned per
+ * request (terms on rule.mitre.id, busiest first; more than this sets
+ * `truncated`) and the rules listed per technique.
+ */
+export const MITRE_COVERAGE_TECHNIQUES_MAX = 300;
+export const MITRE_COVERAGE_TOP_RULES = 3;
 
 // SLA policy (step 3.1): the settings document in META_INDEX that holds the
 // per-band resolve/assign targets and (from step 3.3) the escalation rules.

@@ -7,12 +7,14 @@ jest.mock('../lib/report_schedules/metrics', () => ({
   collectReportMetrics: jest.fn(),
   collectReportSummary: jest.fn(),
 }));
+jest.mock('../lib/mitre_coverage', () => ({ collectMitreCoverage: jest.fn() }));
 
 /* eslint-disable @typescript-eslint/no-var-requires */
 const requirePluginAdmin: jest.Mock = require('../lib/authorization').requirePluginAdmin;
 const trustedIdentity: jest.Mock = require('../lib/identity').trustedIdentity;
 const collectReportMetrics: jest.Mock = require('../lib/report_schedules/metrics').collectReportMetrics;
 const collectReportSummary: jest.Mock = require('../lib/report_schedules/metrics').collectReportSummary;
+const collectMitreCoverage: jest.Mock = require('../lib/mitre_coverage').collectMitreCoverage;
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 const summaryFixture = {
@@ -88,6 +90,7 @@ function routes() {
   };
   return {
     metrics: find('get', '/reports/metrics'),
+    mitre: find('get', '/reports/mitre'),
     exportRoute: find('get', '/reports/export'),
     getSchedules: find('get', '/reports/schedules'),
     putSchedules: find('put', '/reports/schedules'),
@@ -118,11 +121,13 @@ describe('report routes', () => {
     collectReportMetrics.mockReset();
     collectReportSummary.mockReset();
     collectReportSummary.mockResolvedValue(summaryFixture);
+    collectMitreCoverage.mockReset();
   });
 
   test('registers the routes with schema validation on every input-taking route', () => {
     const r = routes();
     expect(r.metrics[0].validate.query).toBeDefined();
+    expect(r.mitre[0].validate.query).toBeDefined();
     expect(r.exportRoute[0].validate.query).toBeDefined();
     expect(r.getSchedules[0].validate).toBe(false);
     expect(r.putSchedules[0].validate.body).toBeDefined();
@@ -149,6 +154,26 @@ describe('report routes', () => {
     const res = await routes().metrics[1](contextWith(client), { query: { from: '2026-11-01', to: '2026-11-02' } }, response());
     expect(collectReportMetrics).toHaveBeenCalledWith(client, { from: '2026-11-01', to: '2026-11-02' }, expect.anything());
     expect(res).toMatchObject({ kind: 'ok', body: { totalAlerts: 5 } });
+  });
+
+  test('GET /reports/mitre validates the window like the metrics route and returns the collector result', async () => {
+    const { query } = routes().mitre[0].validate;
+    expect(query.validate({ from: 'now-7d', to: 'now' })).toEqual({ from: 'now-7d', to: 'now' });
+    expect(() => query.validate({ from: 'now-7d' })).toThrow();
+    expect(() => query.validate({ from: 'now-7d', to: 'now', index: 'wazuh-alerts-*' })).toThrow();
+
+    const payload = { techniques: [], totals: { recordsWithMitre: 0, recordsTotal: 3, techniques: 0, tactics: 0 }, truncated: false };
+    collectMitreCoverage.mockResolvedValue(payload);
+    const client = clientWith();
+    const res = await routes().mitre[1](contextWith(client), { query: { from: '2026-11-01', to: '2026-11-02' } }, response());
+    expect(collectMitreCoverage).toHaveBeenCalledWith(client, { from: '2026-11-01', to: '2026-11-02' });
+    expect(res).toMatchObject({ kind: 'ok', body: payload });
+  });
+
+  test('GET /reports/mitre answers the collector failure with its status code', async () => {
+    collectMitreCoverage.mockRejectedValue(Object.assign(new Error('ATT&CK coverage aggregation failed: no permissions'), { statusCode: 403 }));
+    const res = await routes().mitre[1](contextWith(clientWith()), { query: { from: 'now-1d', to: 'now' } }, response());
+    expect(res).toMatchObject({ kind: 'forbidden', body: { message: expect.stringContaining('no permissions') } });
   });
 
   test('GET /reports/metrics carries the SLA enforcement figures of the collector unchanged', async () => {

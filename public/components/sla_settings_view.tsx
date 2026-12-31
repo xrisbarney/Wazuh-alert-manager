@@ -37,14 +37,14 @@ import {
 import { AlertsApiService } from '../services/api';
 import { formatDuration, SEVERITY_HEX } from '../design';
 import { SettingsFormActions, SettingsPageHeader } from './settings_page';
+import { capabilityAdminHelp, capabilityGranted } from '../permissions';
 
 interface Props {
   apiService: AlertsApiService;
   onToast: (title: string, color: 'success' | 'danger' | 'primary', text?: string) => void;
 }
 
-const ADMIN_HELP =
-  'Your effective Wazuh authorization does not include all_access. OpenSearch Security roles, not SSO/LDAP group names, control SLA administration.';
+const ADMIN_HELP = capabilityAdminHelp('settings.sla');
 
 export const SLA_BAND_LABEL: Record<SlaBand, string> = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' };
 
@@ -283,7 +283,7 @@ export const SlaSettingsView: React.FC<Props> = ({ apiService, onToast }) => {
   useEffect(() => {
     apiService
       .fetchSystemCapabilities()
-      .then((capabilities: any) => setCanAdminister(Boolean(capabilities?.isPluginAdmin)))
+      .then((capabilities: any) => setCanAdminister(capabilityGranted(capabilities, 'settings.sla')))
       .catch(() => setCanAdminister(false))
       .finally(() => setCapabilitiesLoaded(true));
     load().finally(() => setLoading(false));

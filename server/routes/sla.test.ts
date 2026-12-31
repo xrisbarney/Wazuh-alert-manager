@@ -2,7 +2,7 @@ import { API_ROOT, ACTIVITY_WRITE_ALIAS, META_INDEX, SLA_POLICY_DOC_ID } from '.
 import { defineSlaRoutes, policyAuditSummary, slaPolicyBodySchema } from './sla';
 import { DEFAULT_SLA_POLICY, getSlaPolicy, invalidateSlaPolicyCache } from '../lib/sla/policy';
 
-jest.mock('../lib/authorization', () => ({ requirePluginAdmin: jest.fn(), isPluginAdmin: jest.fn(() => false) }));
+jest.mock('../lib/authorization', () => ({ requirePluginAdmin: jest.fn(), hasCapability: jest.fn(async () => false) }));
 jest.mock('../lib/identity', () => ({
   trustedIdentity: jest.fn(async () => ({ name: 'analyst', source: 'security_plugin', roles: [], securityRoles: ['kibana_user'], backendRoles: [] })),
 }));
@@ -25,7 +25,7 @@ const dueBackfill = require('../lib/sla/due_backfill');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const requirePluginAdmin: jest.Mock = require('../lib/authorization').requirePluginAdmin;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const isPluginAdmin: jest.Mock = require('../lib/authorization').isPluginAdmin;
+const hasCapability: jest.Mock = require('../lib/authorization').hasCapability;
 
 function forbidden() {
   const error: any = new Error('Administrator permission is required for this operation.');
@@ -283,7 +283,7 @@ describe('GET /sla/escalation/status (step 3.3)', () => {
     };
     escalationModule.readSlaEscalationStatus.mockResolvedValue(status);
     escalationModule.getSlaEscalationRuntime.mockReturnValue({ enabled: true, tickSeconds: 30 });
-    isPluginAdmin.mockReturnValue(false);
+    hasCapability.mockResolvedValue(false);
     const client = clientWith(null);
     const [, handler] = routes().getEscalationStatus;
     const res = response();
@@ -300,7 +300,7 @@ describe('GET /sla/escalation/status (step 3.3)', () => {
     const status = { last_tick_at: '2026-11-21T12:00:00.000Z', holder: 'host-1', breached_alerts: 0, breached_cases: 0, escalated: 0, errors: [], capped: false };
     escalationModule.readSlaEscalationStatus.mockResolvedValue(status);
     escalationModule.getSlaEscalationRuntime.mockReturnValue({ enabled: true, tickSeconds: 60 });
-    isPluginAdmin.mockReturnValue(true);
+    hasCapability.mockResolvedValue(true);
     const [, handler] = routes().getEscalationStatus;
     const result: any = await handler(context(clientWith(null)), {}, response());
     expect(result.body.status).toEqual(status);

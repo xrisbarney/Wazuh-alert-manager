@@ -20,7 +20,7 @@ import {
 } from '../lib/activity';
 import { trustedIdentity, TrustedIdentity } from '../lib/identity';
 import { getCurrentUsername } from '../lib/opensearch';
-import { isPluginAdmin } from '../lib/authorization';
+import { hasCapability } from '../lib/authorization';
 import { resolveCase } from '../lib/case_index_resolution';
 import {
   addTask,
@@ -60,10 +60,10 @@ export function listCaseTasks(source: any): CaseTaskListResponse {
   return { tasks, counts: taskCounts(tasks), limit: CASE_TASKS_MAX };
 }
 
-/** Who may remove a task: its author, the case assignee, or a plugin admin. */
-export function canRemoveTask(identity: TrustedIdentity, task: CaseTask, caseSource: any): boolean {
+/** Who may remove a task: its author, the case assignee, or a user holding `content.moderate` (`canModerate`). */
+export function canRemoveTask(identity: TrustedIdentity, task: CaseTask, caseSource: any, canModerate: boolean): boolean {
   if (identity.source === 'anonymous') return false;
-  if (isPluginAdmin(identity)) return true;
+  if (canModerate) return true;
   if (task.created_by && task.created_by === identity.name) return true;
   return Boolean(caseSource?.assigned_to) && caseSource.assigned_to === identity.name;
 }
@@ -212,6 +212,7 @@ export function defineCaseTaskRoutes(router: IRouter) {
       try {
         const client = context.core.opensearch.client.asCurrentUser;
         const identity = await trustedIdentity(context, request);
+        const canModerate = await hasCapability(context, request, 'content.moderate');
         const actor = identity.name;
         const now = new Date().toISOString();
         const { result } = await mutateCaseTasks(
@@ -221,8 +222,8 @@ export function defineCaseTaskRoutes(router: IRouter) {
           (tasks, source) => {
             const existing = tasks.find((task) => task.id === taskId);
             if (!existing) throw taskError(404, 'Task not found.');
-            if (!canRemoveTask(identity, existing, source)) {
-              throw taskError(403, 'Only the task author, the case assignee or a plugin administrator can remove a task.');
+            if (!canRemoveTask(identity, existing, source, canModerate)) {
+              throw taskError(403, 'Only the task author, the case assignee or a user with the "Moderate content" capability can remove a task.');
             }
             return removeTask(tasks, taskId);
           },

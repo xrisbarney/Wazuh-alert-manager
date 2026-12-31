@@ -39,6 +39,7 @@ export const SETTINGS_SECTION_IDS = [
   'reports',
   'sync',
   'storage',
+  'access',
   'about',
 ] as const;
 
@@ -61,6 +62,7 @@ export const SETTINGS_NAV_GROUPS: readonly SettingsNavGroup[] = [
   { id: 'workflow', name: 'Workflow', items: ['automation', 'task-lists', 'sla', 'notifications'] },
   { id: 'intelligence', name: 'Intelligence', items: ['ai', 'enrichment', 'assets'] },
   { id: 'data', name: 'Data', items: ['reports', 'sync', 'storage'] },
+  { id: 'administration', name: 'Administration', items: ['access'] },
   { id: 'about', name: 'About', items: ['about'] },
 ];
 
@@ -79,6 +81,7 @@ export const SETTINGS_SECTION_ICONS: Record<SettingsSectionId, string> = {
   reports: 'reportingApp',
   sync: 'refresh',
   storage: 'storage',
+  access: 'lock',
   about: 'iInCircle',
 };
 
@@ -104,6 +107,8 @@ export function settingsSectionLabel(id: SettingsSectionId): string {
       return 'Background sync';
     case 'storage':
       return 'Storage & lifecycle';
+    case 'access':
+      return 'Access';
     case 'about':
       return 'About';
   }

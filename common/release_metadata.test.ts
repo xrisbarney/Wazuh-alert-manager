@@ -79,7 +79,7 @@ describe('version stamps agree', () => {
     expect(fs.existsSync(path.join(root, `RELEASE_NOTES_v${major}.0.0.md`))).toBe(true);
   });
 
-  it('builds every matrix pair, including the 5.0 preview target', () => {
+  it('builds every matrix pair, including the 5.0 target', () => {
     const built = [
       ...workflow!.matchAll(
         /- wazuhVersion: "([^"]+)"\s*\n\s*osdVersion: "([^"]+)"\s*\n\s*dashboardRef: "([^"]+)"/g
@@ -103,7 +103,7 @@ describe('version stamps agree', () => {
     }
     const builtOsd = new Set(built.map((entry) => entry.osdVersion));
     for (const entry of matrix) expect(builtOsd.has(entry.osdVersion)).toBe(true);
-    expect(built.some((entry) => entry.wazuhVersion === '5.0.0-rc2')).toBe(true);
+    expect(built.some((entry) => entry.wazuhVersion === '5.0.0')).toBe(true);
   });
 });
 

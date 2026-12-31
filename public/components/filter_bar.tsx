@@ -24,11 +24,16 @@ import moment from 'moment';
 import { FilterOptions, AlertStatus, EnrichmentVerdictFilter, AssetCriticality, ASSET_CRITICALITIES, SlaState, DISPOSITIONS, DISPOSITION_LABELS } from '../../common';
 import type { Disposition } from '../../common';
 import { STATUS_OPTIONS } from './status_badge';
+import { SEVERITY_BANDS } from '../../common/severity';
+import type { SeverityBand } from '../../common/severity';
+import { useTerminology } from '../terminology';
 
 export interface AlertFilterState {
   statuses: AlertStatus[];
   levelMin?: number;
   levelMax?: number;
+  /** Severity bands, shown instead of the level range on Wazuh 5.0 (label severities). */
+  severities?: SeverityBand[];
   ruleIds: string[];
   agentNames: string[];
   alertTypes: string[];
@@ -49,6 +54,12 @@ export const SLA_QUICK_FILTERS: Array<{ value: SlaState; label: string; title: s
   { value: 'breached', label: 'Breached', title: 'Open or in-progress alerts whose resolve due date has passed' },
   { value: 'due_soon', label: 'Due within 1h', title: 'Open or in-progress alerts due in the next hour' },
 ];
+
+// Wazuh 5.0 findings carry a severity label, not a numeric level; highest first.
+const SEVERITY_OPTIONS: Array<EuiComboBoxOptionOption<SeverityBand>> = [...SEVERITY_BANDS].reverse().map((value) => ({
+  label: value.charAt(0).toUpperCase() + value.slice(1),
+  value,
+}));
 
 const ASSET_CRITICALITY_OPTIONS: Array<EuiComboBoxOptionOption<AssetCriticality>> = ASSET_CRITICALITIES.map((value) => ({
   label: value.charAt(0).toUpperCase() + value.slice(1),
@@ -107,6 +118,8 @@ export const FilterBar: React.FC<Props> = ({
   autoRefreshEnabled,
   onToggleAutoRefresh,
 }) => {
+  // 4.x filters on the numeric rule level; 5.0 has only severity labels.
+  const labelSeverity = useTerminology().wazuhMajor === 5;
   const [isTimePopoverOpen, setIsTimePopoverOpen] = useState(false);
   const [customStart, setCustomStart] = useState<moment.Moment | null>(null);
   const [customEnd, setCustomEnd] = useState<moment.Moment | null>(null);
@@ -283,30 +296,49 @@ export const FilterBar: React.FC<Props> = ({
           </EuiFormRow>
         </EuiFlexItem>
 
-        <EuiFlexItem className="wamStructuredFilters__item wamStructuredFilters__item--narrow">
-          <EuiFormRow label="Level min" display="rowCompressed" isInvalid={levelRangeInvalid} error={levelRangeInvalid ? 'Minimum must not exceed maximum.' : undefined}>
-            <EuiFieldNumber
-              compressed
-              min={filterOptions?.levelRange.min ?? 0}
-              max={filterOptions?.levelRange.max ?? 15}
-              value={filters.levelMin ?? ''}
-              isInvalid={levelRangeInvalid}
-              onChange={(e) => onChange({ ...filters, levelMin: e.target.value === '' ? undefined : Number(e.target.value) })}
-            />
-          </EuiFormRow>
-        </EuiFlexItem>
-        <EuiFlexItem className="wamStructuredFilters__item wamStructuredFilters__item--narrow">
-          <EuiFormRow label="Level max" display="rowCompressed" isInvalid={levelRangeInvalid}>
-            <EuiFieldNumber
-              compressed
-              min={filterOptions?.levelRange.min ?? 0}
-              max={filterOptions?.levelRange.max ?? 15}
-              value={filters.levelMax ?? ''}
-              isInvalid={levelRangeInvalid}
-              onChange={(e) => onChange({ ...filters, levelMax: e.target.value === '' ? undefined : Number(e.target.value) })}
-            />
-          </EuiFormRow>
-        </EuiFlexItem>
+        {labelSeverity ? (
+          <EuiFlexItem className="wamStructuredFilters__item">
+            <EuiFormRow label="Severity" display="rowCompressed">
+              <EuiComboBox
+                placeholder="Any"
+                options={SEVERITY_OPTIONS}
+                selectedOptions={SEVERITY_OPTIONS.filter((option) => (filters.severities || []).includes(option.value!))}
+                onChange={(selected) => onChange({ ...filters, severities: selected.map((option) => option.value!) })}
+                isClearable
+                compressed
+                data-test-subj="wamSeverityFilter"
+              />
+            </EuiFormRow>
+          </EuiFlexItem>
+        ) : (
+          <>
+            <EuiFlexItem className="wamStructuredFilters__item wamStructuredFilters__item--narrow">
+              <EuiFormRow label="Level min" display="rowCompressed" isInvalid={levelRangeInvalid} error={levelRangeInvalid ? 'Minimum must not exceed maximum.' : undefined}>
+                <EuiFieldNumber
+                  compressed
+                  min={filterOptions?.levelRange.min ?? 0}
+                  max={filterOptions?.levelRange.max ?? 15}
+                  value={filters.levelMin ?? ''}
+                  isInvalid={levelRangeInvalid}
+                  onChange={(e) => onChange({ ...filters, levelMin: e.target.value === '' ? undefined : Number(e.target.value) })}
+                />
+              </EuiFormRow>
+            </EuiFlexItem>
+            <EuiFlexItem className="wamStructuredFilters__item wamStructuredFilters__item--narrow">
+              <EuiFormRow label="Level max" display="rowCompressed" isInvalid={levelRangeInvalid}>
+                <EuiFieldNumber
+                  compressed
+                  min={filterOptions?.levelRange.min ?? 0}
+                  max={filterOptions?.levelRange.max ?? 15}
+                  value={filters.levelMax ?? ''}
+                  isInvalid={levelRangeInvalid}
+                  onChange={(e) => onChange({ ...filters, levelMax: e.target.value === '' ? undefined : Number(e.target.value) })}
+                />
+              </EuiFormRow>
+            </EuiFlexItem>
+
+          </>
+        )}
 
         <EuiFlexItem className="wamStructuredFilters__item">
           <EuiFormRow label="Rule ID" display="rowCompressed">

@@ -17,6 +17,7 @@ import { requirePluginAdmin } from '../lib/authorization';
 import { downloadResponse } from '../lib/http_download';
 import { trustedIdentity } from '../lib/identity';
 import { assertManagedWriteTarget } from '../lib/index_namespace';
+import { collectMitreCoverage } from '../lib/mitre_coverage';
 import { getNotificationEmitter } from '../lib/notifications/emitters';
 import { collectReportMetrics, collectReportSummary } from '../lib/report_schedules/metrics';
 import { renderReportSummary, reportExportContentType, reportExportFilename } from '../lib/report_schedules/render';
@@ -151,6 +152,30 @@ export function defineReportRoutes(router: IRouter) {
         });
       } catch (e: any) {
         return response.customError({ statusCode: e?.meta?.statusCode || 500, body: { message: e.message } });
+      }
+    }
+  );
+
+  // ATT&CK coverage of the same cohort as the metrics route (records whose
+  // @timestamp is in the window): read-only, the caller's client, one
+  // bounded aggregation on the alert read alias.
+  router.get(
+    {
+      path: `${API_ROOT}/reports/mitre`,
+      validate: {
+        query: schema.object({
+          from: schema.string(),
+          to: schema.string(),
+        }),
+      },
+    },
+    async (context, request, response) => {
+      const { from, to } = request.query as any;
+      try {
+        const client = context.core.opensearch.client.asCurrentUser;
+        return response.ok({ body: await collectMitreCoverage(client, { from, to }) });
+      } catch (e: any) {
+        return failure(response, e);
       }
     }
   );

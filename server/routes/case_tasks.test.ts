@@ -8,6 +8,7 @@ import {
   updateTaskBodySchema,
 } from './case_tasks';
 import { addTask } from '../lib/case_tasks';
+import { invalidateAccessPolicyCache, primeAccessPolicyCache } from '../lib/access_policy';
 
 jest.mock('../lib/identity', () => ({ trustedIdentity: jest.fn() }));
 // Attribution for POST/PUT follows the other case writers: the resolved name, trusted or not.
@@ -136,13 +137,16 @@ describe('schemas and helpers', () => {
     expect(listCaseTasks({})).toEqual({ tasks: [], counts: { open: 0, done: 0 }, limit: CASE_TASKS_MAX });
   });
 
-  test('canRemoveTask: author, case assignee or admin; never anonymous', () => {
+  test('canRemoveTask: author, case assignee or a content moderator; never anonymous', () => {
     const t = task('a', 0, { created_by: 'alice' });
-    expect(canRemoveTask({ ...ANALYST, name: 'alice' } as any, t, { assigned_to: null })).toBe(true);
-    expect(canRemoveTask({ ...ANALYST, name: 'bob' } as any, t, { assigned_to: 'bob' })).toBe(true);
-    expect(canRemoveTask(ADMIN as any, t, { assigned_to: null })).toBe(true);
-    expect(canRemoveTask({ ...ANALYST, name: 'carol' } as any, t, { assigned_to: 'bob' })).toBe(false);
-    expect(canRemoveTask({ ...ANONYMOUS, name: 'alice' } as any, t, { assigned_to: 'alice' })).toBe(false);
+    expect(canRemoveTask({ ...ANALYST, name: 'alice' } as any, t, { assigned_to: null }, false)).toBe(true);
+    expect(canRemoveTask({ ...ANALYST, name: 'bob' } as any, t, { assigned_to: 'bob' }, false)).toBe(true);
+    // content.moderate decides, not the role name: an all_access identity without it is refused...
+    expect(canRemoveTask(ADMIN as any, t, { assigned_to: null }, false)).toBe(false);
+    // ...and a non-admin role that was granted it may remove anyone's task.
+    expect(canRemoveTask({ ...ANALYST, name: 'carol' } as any, t, { assigned_to: 'bob' }, true)).toBe(true);
+    expect(canRemoveTask({ ...ANALYST, name: 'carol' } as any, t, { assigned_to: 'bob' }, false)).toBe(false);
+    expect(canRemoveTask({ ...ANONYMOUS, name: 'alice' } as any, t, { assigned_to: 'alice' }, true)).toBe(false);
   });
 });
 
@@ -434,6 +438,23 @@ describe('task routes', () => {
 
     const missing: any = await remove[1](contextWith(other.client), { params: { id: 'case-1', taskId: 'c' } }, response());
     expect(missing.kind).toBe('notFound');
+  });
+
+  test('delete: a custom role holding content.moderate may remove a task it neither wrote nor is assigned', async () => {
+    primeAccessPolicyCache({ roles: { soc_lead: ['cases.tasks', 'content.moderate'], soc_tier1: ['cases.tasks'] }, defaultAccess: 'analyst' });
+    try {
+      const { remove } = routes();
+      const store = caseStore({ assigned_to: 'bob', tasks: [task('a', 0, { created_by: 'alice' }), task('b', 1, { created_by: 'alice' })] });
+      trustedIdentity.mockResolvedValue({ ...ANALYST, name: 'tier1', securityRoles: ['soc_tier1'] });
+      const denied: any = await remove[1](contextWith(store.client), { params: { id: 'case-1', taskId: 'a' } }, response());
+      expect(denied.kind).toBe('forbidden');
+      expect(denied.body.message).toContain('Moderate content');
+      trustedIdentity.mockResolvedValue({ ...ANALYST, name: 'lead', securityRoles: ['soc_lead'] });
+      const allowed: any = await remove[1](contextWith(store.client), { params: { id: 'case-1', taskId: 'a' } }, response());
+      expect(allowed.kind).toBe('ok');
+    } finally {
+      invalidateAccessPolicyCache();
+    }
   });
 
   test('delete on a closed case is 409 even for an admin', async () => {

@@ -1,5 +1,7 @@
 import { ALERT_STATUSES, CASE_SEVERITIES, CASE_STATUSES, DISPOSITIONS, AI_PROVIDERS, ENRICHMENT_SOURCE_KINDS, ENRICHMENT_VERDICTS, ENRICHMENT_LOOKUP_TYPES, ENRICHMENT_VERDICT_FILTERS, ASSET_CRITICALITIES, ASSET_MATCH_KINDS, NOTIFICATION_EVENTS, NOTIFICATION_CHANNEL_KINDS, NOTIFICATION_CHANNEL_WARNINGS, NOTIFICATION_STATUSES, NOTIFICATION_TARGET_TYPES } from './constants';
+import { ENRICHMENT_AUTO_SEVERITY_BANDS, RULE_BACKFILL_STATES } from './constants';
 import type { SeverityBand } from './severity';
+import { ALERT_GROUP_BYS, ALERT_GROUP_SORTS } from './constants';
 
 export type AlertStatus = typeof ALERT_STATUSES[number];
 export type CaseSeverity = typeof CASE_SEVERITIES[number];
@@ -385,6 +387,50 @@ export interface AlertCounts {
   total: number;
 }
 
+export type AlertGroupBy = typeof ALERT_GROUP_BYS[number];
+export type AlertGroupSort = typeof ALERT_GROUP_SORTS[number];
+
+/** One row of the grouped queue (`GET /alerts/groups`). */
+export interface AlertGroup {
+  /** The group's value of the grouped field; empty for the "(none)" group. */
+  key: string;
+  /** True for the group of records that have no value for the field. */
+  missing: boolean;
+  /** Display name: the rule description for `rule`, otherwise the key. */
+  label: string;
+  count: number;
+  statusCounts: { open: number; in_progress: number; closed: number };
+  /** Highest severity band in the group, for either source family. */
+  maxSeverityBand: SeverityBand | null;
+  /** Highest numeric 4.x `rule.level`; null when the group has none (5.0). */
+  maxLevel: number | null;
+  /** Newest `@timestamp` in the group (ISO). */
+  latest: string | null;
+  /** Distinct agent names (approximate above a few thousand). */
+  agents: number;
+  unassigned: number;
+}
+
+export interface AlertGroupsResponse {
+  groupBy: AlertGroupBy;
+  sort: AlertGroupSort;
+  size: number;
+  /** The top `size` groups in `sort` order, then the "(none)" group when it has records. */
+  groups: AlertGroup[];
+  /** Records matching the filters. */
+  total: number;
+  /** Distinct values of the grouped field ("(none)" not counted). */
+  totalGroups: number;
+  /** True when `totalGroups` is an estimate. */
+  totalGroupsApproximate: boolean;
+  /** Records in groups that were not returned. */
+  otherCount: number;
+  /** Records with no value for the grouped field. */
+  missingCount: number;
+  /** True when one record can sit in several groups (`technique`). */
+  multiValued: boolean;
+}
+
 export type AttackGraphNodeType = 'host' | 'user' | 'technique';
 
 export interface AttackGraphNode {
@@ -713,6 +759,13 @@ export interface CorrelationRule {
     /** Alert `asset.criticality` floor (step 6.4a); unstamped alerts never meet it. */
     /** `null` on a partial update clears a stored floor. */
     minAssetCriticality?: AssetCriticality | null;
+    /**
+     * v3.1: the record's enrichment verdict (worst of the stored lookup
+     * verdict and the native verdicts projected at sync, see
+     * `recordEnrichmentVerdict`) must be one of these. Per-alert triggers
+     * only. Absent / empty = no condition; `null` on a partial update clears it.
+     */
+    enrichmentVerdicts?: EnrichmentVerdict[] | null;
   };
   trigger: CorrelationRuleTrigger;
   actions: CorrelationRuleActions;
@@ -820,8 +873,73 @@ export interface CorrelationRulePreview {
   totalAlerts?: number;
   queryTimeMs?: number;
   truncated?: boolean;
+  /**
+   * v3.1: set when the candidate carries `match.enrichmentVerdicts`. Preview
+   * can only count records that already hold a verdict; records that would be
+   * looked up later are not in the numbers.
+   */
+  enrichmentCondition?: { verdicts: EnrichmentVerdict[]; storedVerdictsOnly: true };
   token: string;
   fingerprint: string;
+}
+
+// Rule backfill ("Run on existing records", v3.1).
+export type RuleBackfillState = typeof RULE_BACKFILL_STATES[number];
+
+export interface RuleBackfillCounts {
+  /** Records read from the window. */
+  scanned: number;
+  /** Records that matched the rule and were queued for it. */
+  matched: number;
+  /** Matching records an earlier run of the same revision had already queued. */
+  alreadyQueued: number;
+  /** Queued records the automation worker has finished. */
+  processed: number;
+  /** Finished records the rule applied at least one action to. */
+  acted: number;
+  /** Finished records left unchanged (precondition, cooldown, rate limit, or already handled). */
+  skipped: number;
+  /** Queued records that ended in the dead-letter queue. */
+  failed: number;
+}
+
+export interface RuleBackfillRun {
+  ruleId: string;
+  ruleRevision: number;
+  state: RuleBackfillState;
+  hours: number;
+  windowFrom: string;
+  windowTo: string;
+  maxRecords: number;
+  /** True when the window held more matching records than `maxRecords`; the oldest were processed first. */
+  truncated: boolean;
+  counts: RuleBackfillCounts;
+  requestedBy: string;
+  requestedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  /** Why a running run is not admitting records right now (queue paused, backlog cap), else null. */
+  waiting: string | null;
+  error: string | null;
+}
+
+export interface RuleBackfillPrecondition {
+  /** False when the run cannot start; `reason` then says why in one sentence. */
+  allowed: boolean;
+  reason: string | null;
+}
+
+export interface RuleBackfillStatusResponse {
+  /** The rule's last run, or null when it never ran. */
+  run: RuleBackfillRun | null;
+  precondition: RuleBackfillPrecondition;
+  /** Matching records of the stored preview of this definition, when one exists. */
+  previewEstimate: { matchingAlerts: number; lookbackHours: number; truncated: boolean } | null;
+}
+
+export interface RuleBackfillRequest {
+  hours: number;
+  maxRecords?: number;
 }
 
 export type CorrelationRulePreviewRequest = CorrelationRuleCreateRequest & {
@@ -891,8 +1009,48 @@ export interface EnrichmentSourceInput extends Omit<EnrichmentSource, 'apiKeyCon
   builtIn?: boolean;
 }
 
+// Automatic enrichment (v3.1): optional block of the enrichment settings document.
+export type EnrichmentAutoSeverityBand = typeof ENRICHMENT_AUTO_SEVERITY_BANDS[number];
+
+export interface EnrichmentAutoSettings {
+  enabled: boolean;
+  /** Severity band floor (4.x level bands / 5.0 labels, see common/severity.ts). */
+  minSeverity: EnrichmentAutoSeverityBand;
+  indicatorTypes: EnrichmentLookupType[];
+  maxLookupsPerTick: number;
+  /** Records older than this (event time) are never picked. */
+  maxAgeMinutes: number;
+}
+
+export interface EnrichmentAutoStatus {
+  last_tick_at: string;
+  /** Records the last tick finished (looked up or found without a lookupable indicator). */
+  records: number;
+  /** Indicator lookups of the last tick that asked at least one source. */
+  looked_up: number;
+  /** Indicator lookups of the last tick answered entirely from the cache. */
+  cache_hits: number;
+  /** Records of the last tick that received a stored verdict. */
+  stamped: number;
+  errors: Array<{ at: string; message: string }>;
+  /** Records waiting behind the cursor that fit the current settings (estimate). */
+  backlog: number;
+  /** True when the tick stopped because the lookup budget was used up. */
+  capped: boolean;
+}
+
+export interface EnrichmentAutoStatusResponse {
+  /** yml kill-switch of this replica; null = the job was never started here. */
+  enabled: boolean | null;
+  tickSeconds: number;
+  settings: EnrichmentAutoSettings;
+  status: EnrichmentAutoStatus | null;
+}
+
 export interface EnrichmentSettingsResponse {
   sources: EnrichmentSource[];
+  /** v3.1: automatic enrichment; the defaults (disabled) when never saved. */
+  auto?: EnrichmentAutoSettings;
   encryptionConfigured: boolean;
   /** Hostnames from WAZUH_ALERT_MANAGER_EGRESS_ALLOWED_HOSTS on the dashboard service (informational). */
   egressAllowedHosts: string[];
@@ -1172,6 +1330,46 @@ export interface ReportSummaryExtras {
 export interface ReportSummaryData {
   metrics: ReportMetrics;
   extras: ReportSummaryExtras;
+}
+
+/** One technique of the ATT&CK coverage report (`GET /reports/mitre`). */
+export interface MitreCoverageTechnique {
+  /** Technique or sub-technique id exactly as stored in `rule.mitre.id`. */
+  id: string;
+  name: string;
+  /** Canonical enterprise tactics in kill-chain order; empty when none of the stored tactics is one of the 14. */
+  tactics: string[];
+  /**
+   * True when every record of the technique also carries another technique,
+   * so the tactics are those of the records and may include the other
+   * technique's.
+   */
+  tacticsInferred: boolean;
+  total: number;
+  open: number;
+  in_progress: number;
+  closed: number;
+  truePositive: number;
+  falsePositive: number;
+  lastSeen: string | null;
+  topRules: Array<{ id: string; description: string | null; count: number }>;
+}
+
+export interface MitreCoverageResponse {
+  from: string;
+  to: string;
+  techniques: MitreCoverageTechnique[];
+  totals: {
+    recordsWithMitre: number;
+    recordsTotal: number;
+    /** Distinct techniques in the cohort; an estimate (cardinality) when `truncated`. */
+    techniques: number;
+    /** Enterprise tactics touched by the returned techniques (0-14). */
+    tactics: number;
+  };
+  /** More techniques exist than `limit`; only the busiest `limit` are returned. */
+  truncated: boolean;
+  limit: number;
 }
 
 /**

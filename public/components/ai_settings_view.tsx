@@ -19,6 +19,7 @@ import {
 import { AiProvider } from '../../common';
 import { AlertsApiService } from '../services/api';
 import { SettingsFormActions, SettingsPageHeader } from './settings_page';
+import { ReadOnlyTip, usePermissions } from '../permissions';
 
 interface Props {
   apiService: AlertsApiService;
@@ -57,6 +58,9 @@ export const AiSettingsView: React.FC<Props> = ({ apiService, onToast }) => {
       .catch(() => onToast('Failed to load AI settings', 'danger'))
       .finally(() => setLoading(false));
   }, []);
+
+  // The server refuses the save without `settings.ai`; lock the button instead of offering it.
+  const canConfigure = usePermissions().can('settings.ai');
 
   const save = async () => {
     try {
@@ -135,9 +139,11 @@ export const AiSettingsView: React.FC<Props> = ({ apiService, onToast }) => {
 
           <EuiSpacer size="m" />
           <SettingsFormActions>
-            <EuiButton size="s" fill iconType="save" onClick={save} isLoading={saving}>
-              Save AI settings
-            </EuiButton>
+            <ReadOnlyTip capability="settings.ai">
+              <EuiButton size="s" fill iconType="save" onClick={save} isLoading={saving} isDisabled={!canConfigure} data-test-subj="wamAiSettingsSave">
+                Save AI settings
+              </EuiButton>
+            </ReadOnlyTip>
           </SettingsFormActions>
         </EuiForm>
       </EuiPanel>

@@ -115,3 +115,13 @@ export function formatDuration(minutes?: number | null): string {
   const remHrs = hrs % 24;
   return remHrs ? `${days}d ${remHrs}h` : `${days}d`;
 }
+
+/**
+ * Rule id for a secondary line. Wazuh 4.x ids are short numbers and print as
+ * they are; Wazuh 5.0 ids are UUIDs, which crowd out everything beside them,
+ * so those are cut to their first block. Show the full id in a title.
+ */
+export function shortRuleId(id: unknown): string {
+  const text = id == null ? '' : String(id);
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(text) ? `${text.slice(0, 8)}…` : text;
+}

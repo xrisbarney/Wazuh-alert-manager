@@ -12,6 +12,7 @@ import { ReportSchedulesView } from './report_schedules_view';
 import { SlaSettingsView } from './sla_settings_view';
 import { NotificationSettingsView } from './notification_settings_view';
 import { TaskListsView } from './task_lists_view';
+import { AccessSettingsView } from './access_settings_view';
 import {
   DEFAULT_SETTINGS_SECTION,
   SettingsNav,
@@ -64,6 +65,8 @@ export const SettingsView: React.FC<Props> = ({ apiService, onToast }) => {
         return <SyncSettingsView apiService={apiService} onToast={onToast} />;
       case 'storage':
         return <StorageHealthView apiService={apiService} onToast={onToast} />;
+      case 'access':
+        return <AccessSettingsView apiService={apiService} onToast={onToast} />;
       case 'about':
         return <AboutView apiService={apiService} />;
     }

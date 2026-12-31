@@ -16,6 +16,8 @@ import {
   EuiSpacer,
   EuiCallOut,
   EuiButtonEmpty,
+  EuiBadge,
+  EuiToolTip,
 } from '@elastic/eui';
 import { CoreStart } from '../../../../src/core/public';
 import { DataPublicPluginStart } from '../../../../src/plugins/data/public';
@@ -27,6 +29,7 @@ import { ReportsView } from './reports_view';
 import { PLUGIN_BUILD_ID } from '../../common';
 import { BuildInfo } from '../services/api';
 import { TerminologyContext, terminologyFor } from '../terminology';
+import { PermissionsContext, READ_ONLY_HELP, READ_ONLY_LABEL, useLoadedPermissions } from '../permissions';
 
 export type AppSection = 'workbench' | 'reporting';
 
@@ -48,6 +51,8 @@ interface WorkbenchHeaderProps {
   description: React.ReactNode;
   /** The top-level tab strip (Workbench only); Reporting has none. */
   tabs?: React.ReactNode;
+  /** Shows the "Read-only access" badge for a viewer role. */
+  readOnly?: boolean;
 }
 
 /**
@@ -56,7 +61,7 @@ interface WorkbenchHeaderProps {
  * (`.wamWorkbenchHeader` padding = the panel's content padding; the first tab
  * pulls back its own padding, see index.scss).
  */
-const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({ icon, title, description, tabs }) => (
+const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({ icon, title, description, tabs, readOnly }) => (
   <div className={`wamWorkbenchHeader${tabs ? '' : ' wamWorkbenchHeader--noTabs'}`}>
     <EuiFlexGroup alignItems="center" responsive={false} gutterSize="m" className="wamPageIntro">
       <EuiFlexItem grow={false}>
@@ -66,6 +71,13 @@ const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({ icon, title, descript
         <EuiTitle size="s"><h1>{title}</h1></EuiTitle>
         <EuiText size="s" color="subdued">{description}</EuiText>
       </EuiFlexItem>
+      {readOnly ? (
+        <EuiFlexItem grow={false}>
+          <EuiToolTip content={READ_ONLY_HELP}>
+            <EuiBadge color="hollow" iconType="lock" data-test-subj="wamReadOnlyBadge">{READ_ONLY_LABEL}</EuiBadge>
+          </EuiToolTip>
+        </EuiFlexItem>
+      ) : null}
     </EuiFlexGroup>
     {tabs ? (
       <>
@@ -88,6 +100,8 @@ export const WazuhAlertManagerApp: React.FC<AppProps> = ({ coreStart, section = 
   const terms = terminologyFor(serverBuild);
 
   const apiService = React.useMemo(() => new AlertsApiService(coreStart.http), [coreStart.http]);
+  // One capabilities call for the whole app; components read it with usePermissions().
+  const permissions = useLoadedPermissions(apiService);
 
   // Put the title in the dashboard's top breadcrumb bar (like the other Wazuh
   // modules) instead of a large in-page header, reclaiming the vertical space.
@@ -139,6 +153,7 @@ export const WazuhAlertManagerApp: React.FC<AppProps> = ({ coreStart, section = 
 
   return (
     <TerminologyContext.Provider value={terms}>
+     <PermissionsContext.Provider value={permissions}>
       <EuiPage paddingSize="m" className="wamApp">
         <EuiPageBody>
           {serverBuild && serverBuild.buildId !== PLUGIN_BUILD_ID && (
@@ -161,6 +176,7 @@ export const WazuhAlertManagerApp: React.FC<AppProps> = ({ coreStart, section = 
               <WorkbenchHeader
                 icon="visBarVertical"
                 title="Reporting"
+                readOnly={permissions.readOnly}
                 description={<>Operational outcomes for {terms.units} that occurred in the selected cohort.</>}
               />
               <EuiPageContent className="wamPageContent">
@@ -174,6 +190,7 @@ export const WazuhAlertManagerApp: React.FC<AppProps> = ({ coreStart, section = 
               <WorkbenchHeader
                 icon="securitySignal"
                 title="Security operations workbench"
+                readOnly={permissions.readOnly}
                 description={<>Triage {terms.units}, coordinate investigations, and automate repeatable decisions.</>}
                 tabs={
                   <EuiTabs className="wamWorkbenchTabs">
@@ -216,6 +233,7 @@ export const WazuhAlertManagerApp: React.FC<AppProps> = ({ coreStart, section = 
       </EuiPage>
 
       <EuiGlobalToastList className="wamGlobalToasts" toasts={toasts} dismissToast={removeToast} toastLifeTimeMs={6000} />
+     </PermissionsContext.Provider>
     </TerminologyContext.Provider>
   );
 };

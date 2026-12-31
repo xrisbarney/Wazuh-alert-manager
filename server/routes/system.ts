@@ -25,8 +25,22 @@ import {
 import { SOURCE_STATE_DOC_ID, eligibleFamilies } from '../lib/source_runtime';
 import { getSavedObjectsBridgeStatus, redactSavedObjectsBridgeStatus } from '../lib/saved_objects_bridge';
 import { sourceProfile } from '../lib/source_profile';
-import { canManageLifecycle, isPluginAdmin, requireLifecycleManager, requirePluginAdmin } from '../lib/authorization';
-import { trustedIdentity } from '../lib/identity';
+import { canManageLifecycle, hasCapability, requestAccess, requireLifecycleManager, requirePluginAdmin } from '../lib/authorization';
+import {
+  ACCESS_POLICY_DOC_ID,
+  ACCESS_POLICY_MAX_ROLES,
+  ACCESS_POLICY_ROLE_NAME_MAX,
+  ACCESS_POLICY_UPDATED_ACTION,
+  ACCESS_PRESETS,
+  AccessPolicy,
+  AccessPolicyResponse,
+  CAPABILITIES,
+  CAPABILITY_GROUPS,
+  SystemCapabilitiesResponse,
+  sortCapabilities,
+} from '../../common/capabilities';
+import { loadAccessPolicy, resolveCapabilities, saveAccessPolicy, validateAccessPolicy } from '../lib/access_policy';
+import { appendActivity } from '../lib/activity';
 import { LIFECYCLE_SETTINGS_ID, lifecycleStatus, loadLifecycleSettings } from '../lib/lifecycle';
 import {
   executeAlertRetirement,
@@ -335,16 +349,35 @@ async function caseGenerations(client: any): Promise<any[]> {
   }
 }
 
+function accessPolicyBody(policy: AccessPolicy): AccessPolicyResponse {
+  return {
+    policy,
+    presets: ACCESS_PRESETS,
+    catalogue: CAPABILITIES,
+    groups: CAPABILITY_GROUPS,
+    limits: { maxRoles: ACCESS_POLICY_MAX_ROLES, roleNameMaxLength: ACCESS_POLICY_ROLE_NAME_MAX },
+  };
+}
+
+/** One line for the audit trail: the default mode and each custom role with its capabilities. */
+export function accessPolicyAuditSummary(policy: AccessPolicy): string {
+  const roles = Object.keys(policy.roles)
+    .sort()
+    .map((name) => `${name}=[${policy.roles[name].join(',')}]`);
+  const text = `default=${policy.defaultAccess};roles=${roles.length}${roles.length ? `;${roles.join(';')}` : ''}`;
+  return text.length > 4000 ? `${text.slice(0, 3997)}...` : text;
+}
+
 export function defineSystemRoutes(router: IRouter) {
   router.get(
     { path: `${API_ROOT}/system/version`, validate: false },
     async (context, request, response) => {
       // Discover/Reporting bridge outcome on this replica (step 5.6). The
       // detailed message carries internal-user permission errors and index
-      // names from the saved-objects repository, so only plugin admins get it.
+      // names from the saved-objects repository, so only users holding
+      // `system.maintain` get it.
       const bridge = getSavedObjectsBridgeStatus();
-      const identity = await trustedIdentity(context, request);
-      const savedObjectsBridge = isPluginAdmin(identity) ? bridge : redactSavedObjectsBridgeStatus(bridge);
+      const savedObjectsBridge = (await hasCapability(context, request, 'system.maintain')) ? bridge : redactSavedObjectsBridgeStatus(bridge);
       return response.ok({
         headers: {
           'cache-control': 'no-store, no-cache, max-age=0, must-revalidate',
@@ -399,14 +432,83 @@ export function defineSystemRoutes(router: IRouter) {
   router.get(
     { path: `${API_ROOT}/system/capabilities`, validate: false },
     async (context, request, response) => {
-      const identity = await trustedIdentity(context, request);
-      return response.ok({
-        body: {
-          canManageLifecycle: canManageLifecycle(identity),
-          isPluginAdmin: isPluginAdmin(identity),
-          authorizationSource: identity.source,
-        },
-      });
+      const access = await requestAccess(context, request);
+      const body: SystemCapabilitiesResponse = {
+        capabilities: sortCapabilities(access.capabilities),
+        // Lifecycle management is a role-name check, not a capability.
+        canManageLifecycle: canManageLifecycle(access.identity),
+        // Kept for older clients: "administrator" = holds every capability,
+        // "read-only" = holds none (every state-changing route answers 403,
+        // see routes/capability_guard.ts).
+        isPluginAdmin: access.isAdmin,
+        readOnly: access.readOnly,
+        authorizationSource: access.identity.source,
+      };
+      return response.ok({ body });
+    }
+  );
+
+  // The access policy: which capabilities each custom security role holds.
+  // Both routes need `access.manage` (routes/capability_guard.ts).
+  router.get(
+    { path: `${API_ROOT}/system/access-policy`, validate: false },
+    async (context, request, response) => {
+      try {
+        await requirePluginAdmin(context, request);
+        const policy = await loadAccessPolicy(context.core.opensearch.client.asCurrentUser);
+        return response.ok({ body: accessPolicyBody(policy) });
+      } catch (e: any) {
+        return response.customError({ statusCode: e?.statusCode || e?.meta?.statusCode || 500, body: { message: e.message } });
+      }
+    }
+  );
+
+  router.put(
+    {
+      path: `${API_ROOT}/system/access-policy`,
+      validate: {
+        body: schema.object({
+          defaultAccess: schema.oneOf([schema.literal('analyst'), schema.literal('readonly')]),
+          roles: schema.recordOf(
+            schema.string({ minLength: 1, maxLength: ACCESS_POLICY_ROLE_NAME_MAX }),
+            schema.arrayOf(schema.string({ maxLength: 64 }), { maxSize: CAPABILITIES.length })
+          ),
+        }),
+      },
+    },
+    async (context, request, response) => {
+      try {
+        const identity = await requirePluginAdmin(context, request);
+        const client = context.core.opensearch.client.asCurrentUser;
+        const next = validateAccessPolicy(request.body);
+        // Nobody can save themselves out of this page: the caller must still
+        // hold access.manage under the policy being saved.
+        if (!resolveCapabilities(identity, next).includes('access.manage')) {
+          return response.badRequest({
+            body: { message: 'This change would remove your own "Manage access" capability. Keep it on one of your roles, or ask another administrator to make the change.' },
+          });
+        }
+        let before: AccessPolicy | null = null;
+        try {
+          before = await loadAccessPolicy(client);
+        } catch (e) {
+          before = null;
+        }
+        const saved = await saveAccessPolicy(client, next, { updatedBy: identity.name });
+        await appendActivity(client, {
+          targetType: 'system',
+          targetId: ACCESS_POLICY_DOC_ID,
+          user: identity.name,
+          action: ACCESS_POLICY_UPDATED_ACTION,
+          from: before ? accessPolicyAuditSummary(before) : 'unreadable',
+          to: accessPolicyAuditSummary(saved),
+        });
+        return response.ok({ body: accessPolicyBody(saved) });
+      } catch (e: any) {
+        const statusCode = e?.statusCode || e?.meta?.statusCode || 500;
+        if (statusCode === 400) return response.badRequest({ body: { message: e.message } });
+        return response.customError({ statusCode, body: { message: e.message } });
+      }
     }
   );
 
