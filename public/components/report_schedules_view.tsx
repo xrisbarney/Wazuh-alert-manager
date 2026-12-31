@@ -30,14 +30,14 @@ import {
 } from '../../common';
 import { AlertsApiService, downloadBlob } from '../services/api';
 import { SettingsFormActions, SettingsPageHeader } from './settings_page';
+import { capabilityAdminHelp, capabilityGranted } from '../permissions';
 
 interface Props {
   apiService: AlertsApiService;
   onToast: (title: string, color: 'success' | 'danger' | 'primary', text?: string) => void;
 }
 
-const ADMIN_HELP =
-  'Your effective Wazuh authorization does not include all_access. OpenSearch Security roles, not SSO/LDAP group names, control report schedules.';
+const ADMIN_HELP = capabilityAdminHelp('settings.reports');
 
 const DAY_OPTIONS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((text, value) => ({ value: String(value), text }));
 const CADENCE_OPTIONS: Array<{ value: ReportScheduleCadence; text: string }> = [
@@ -155,7 +155,7 @@ export const ReportSchedulesView: React.FC<Props> = ({ apiService, onToast }) =>
   useEffect(() => {
     apiService
       .fetchSystemCapabilities()
-      .then((capabilities: any) => setCanAdminister(Boolean(capabilities?.isPluginAdmin)))
+      .then((capabilities: any) => setCanAdminister(capabilityGranted(capabilities, 'settings.reports')))
       .catch(() => setCanAdminister(false))
       .finally(() => setCapabilitiesLoaded(true));
     load().finally(() => setLoading(false));

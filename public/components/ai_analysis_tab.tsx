@@ -13,6 +13,7 @@ import {
 import { AiAnalysis } from '../../common';
 import { AlertsApiService } from '../services/api';
 import { formatAbsolute } from '../design';
+import { ReadOnlyTip, usePermissions } from '../permissions';
 
 interface Props {
   analysis?: AiAnalysis;
@@ -42,6 +43,8 @@ export const AiAnalysisTab: React.FC<Props> = ({
 }) => {
   const [aiEnabled, setAiEnabled] = useState<boolean | null>(null);
   const [generating, setGenerating] = useState(false);
+  // Generating calls the AI provider and stores the result: not for a read-only viewer.
+  const readOnly = !usePermissions().can('ai.analyze');
 
   useEffect(() => {
     apiService
@@ -86,16 +89,18 @@ export const AiAnalysisTab: React.FC<Props> = ({
             </EuiTitle>
           </EuiFlexItem>
           <EuiFlexItem grow={false}>
-            <EuiButton
-              size="s"
-              iconType="inspect"
-              onClick={generate}
-              isLoading={generating}
-              isDisabled={!aiEnabled}
-              data-test-subj="wamAiAnalysisGenerate"
-            >
-              {analysis ? 'Regenerate analysis' : 'Generate AI analysis'}
-            </EuiButton>
+            <ReadOnlyTip capability="ai.analyze">
+              <EuiButton
+                size="s"
+                iconType="inspect"
+                onClick={generate}
+                isLoading={generating}
+                isDisabled={!aiEnabled || readOnly}
+                data-test-subj="wamAiAnalysisGenerate"
+              >
+                {analysis ? 'Regenerate analysis' : 'Generate AI analysis'}
+              </EuiButton>
+            </ReadOnlyTip>
           </EuiFlexItem>
         </EuiFlexGroup>
         <EuiSpacer size="s" />

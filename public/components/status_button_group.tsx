@@ -17,8 +17,14 @@ export const StatusButtonGroup: React.FC<{
   disabled?: boolean;
   compressed?: boolean;
   idPrefix?: string;
-}> = ({ status, onChange, disabled, compressed, idPrefix = 'st' }) => {
-  const options = ORDER.map((s) => ({ id: `${idPrefix}-${s}`, label: STATUS_LABEL[s] }));
+  /** Statuses the user may not set (a missing capability); the current status stays visible. */
+  lockedStatuses?: readonly AlertStatus[];
+}> = ({ status, onChange, disabled, compressed, idPrefix = 'st', lockedStatuses }) => {
+  const options = ORDER.map((s) => ({
+    id: `${idPrefix}-${s}`,
+    label: STATUS_LABEL[s],
+    isDisabled: Boolean(lockedStatuses?.includes(s)) && s !== status ? true : undefined,
+  }));
   return (
     <EuiButtonGroup
       legend="Status"

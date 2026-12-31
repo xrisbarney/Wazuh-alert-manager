@@ -143,6 +143,25 @@ export function severityRangeClause(min?: number | null, max?: number | null): a
   return { bool: { should, minimum_should_match: 1 } };
 }
 
+/**
+ * OpenSearch filter matching the records `severityBandOf` puts in one band:
+ * the numeric level decides when there is one (4.x), the stored label only
+ * when there is none (5.0).
+ */
+export function severityBandClause(band: SeverityBand): any {
+  const labelOnly = {
+    bool: {
+      filter: [{ terms: { severity_label: labelsOfBand(band) } }],
+      must_not: [{ exists: { field: 'rule.level' } }],
+    },
+  };
+  const range = BAND_LEVEL_RANGES[band];
+  if (!range) return labelOnly;
+  const level: any = { gte: range.min };
+  if (range.max != null) level.lte = range.max;
+  return { bool: { should: [{ range: { 'rule.level': level } }, labelOnly], minimum_should_match: 1 } };
+}
+
 /** True when a record's severity is at least `minLevel`, for either family. */
 export function meetsMinLevel(source: any, minLevel: number): boolean {
   const level = source?.rule?.level;

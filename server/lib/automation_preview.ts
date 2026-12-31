@@ -363,6 +363,11 @@ export async function runAutomationPreview(client: any, candidate: CorrelationRu
   });
   result.totalAlerts = total;
   result.truncated = total > maxAlerts;
+  // A verdict condition is evaluated against what the records carry now. A
+  // record nobody has looked up yet does not count, although it could match
+  // once it is enriched: the result says so instead of implying a total.
+  const verdicts = (canonicalCandidate as any).match?.enrichmentVerdicts;
+  if (Array.isArray(verdicts) && verdicts.length) result.enrichmentCondition = { verdicts, storedVerdictsOnly: true };
   result.queryTimeMs = Date.now() - started;
   return result;
 }

@@ -4,17 +4,17 @@ Wazuh Alert Manager 3.0 tracks how long an alert (Wazuh 4.x) or finding (Wazuh 5
 
 | Piece | Where | Who |
 |-------|-------|-----|
-| Targets per band and escalation rules | **Settings > SLA** | plugin administrator (`all_access`) edits; everyone else reads |
+| Targets per band and escalation rules | **Settings > SLA** | the **SLA policy** capability (`settings.sla`) edits; everyone else reads |
 | Due date on every alert/finding and case | **Due** column, **Breached** / **Due within 1h** chips, flyout countdowns | every signed-in user |
 | Breach stamps and escalations | background scanner (one dashboard replica at a time) | automatic, actor `system:sla` |
 | SLA compliance, breakdown by severity, enforcement figures | **Reporting** app | every signed-in user, see [[Reporting#sla-targets]] |
-| One-time due-date backfill after an upgrade | `POST /api/wazuh_alert_manager/sla/backfill` | plugin administrator |
+| One-time due-date backfill after an upgrade | `POST /api/wazuh_alert_manager/sla/backfill` | the **SLA policy** capability (`settings.sla`) |
 
 ## Before you start
 
 | Need | Why | Where |
 |------|-----|-------|
-| Plugin administrator (`all_access`) | Edits the targets and the escalation rules; everyone else reads. | [[Installation#role-grants]] |
+| The **SLA policy** capability (`settings.sla`) | Edits the targets and the escalation rules and starts the due-date backfill; everyone else reads. The `all_access` and `wazuh_alert_manager_admin` roles hold it. A custom role also needs the cluster permissions `cluster:monitor/task/get` and `cluster:admin/tasks/cancel` for the backfill. | [[Building a custom role|Custom-Roles]] |
 | Notification channels (optional) | An escalation rule can notify by **Channel ids**; the ids come from **Settings > Workflow > Notifications**. | [[Notifications]] |
 | `wazuh_alert_manager.sla.escalation.*` in `opensearch_dashboards.yml` (optional) | Turns the scanner off, changes its tick, or the grace period before a breach notification. Defaults need no change. | [[Architecture#configuration-keys-opensearch_dashboardsyml]] |
 | Automation rules (optional) | A rule can assign, move or case a record as soon as it is ingested, which is what the assign target measures. | [[Automation Rules|Automation-Rules]] |
@@ -48,7 +48,7 @@ Open **Settings**, then **Workflow > SLA**. The page title is **SLA targets**.
 
 ![Settings > Workflow > SLA: assign and resolve targets per severity band, and the Escalations panel](images/settings-sla.png)
 
-Only a plugin administrator can edit it: a user whose effective OpenSearch Security roles include `all_access`. Everyone else sees the callout **SLA targets are administered by Wazuh administrators** and a read-only line such as *Current targets (default policy): Critical 1h · High 4h · Medium 1d · Low 3d*. SSO or LDAP group names do not count; map them to `all_access` in OpenSearch Security.
+Editing it needs the **SLA policy** capability (`settings.sla`). The `all_access` and `wazuh_alert_manager_admin` roles hold it, and an administrator can grant it to any other OpenSearch Security role under **Settings > Administration > Access** (see [[Building a custom role|Custom-Roles]]). Everyone else sees the callout **SLA targets are administered by Wazuh administrators** and a read-only line such as *Current targets (default policy): Critical 1h · High 4h · Medium 1d · Low 3d*. SSO or LDAP group names do not count by themselves; what counts is the OpenSearch Security role they are mapped to.
 
 ### Set the targets
 
@@ -168,7 +168,7 @@ A line under the **Escalations** intro reports the scanner, loaded once when the
 - *Scanner enabled (every 60s); no tick recorded yet.*
 - *Last tick <time>: N alert(s) and N case(s) newly breached, N escalated (capped, continuing next tick); N recent error(s).*
 
-Errors on the line are sanitised (error type and HTTP status only); the full text is in the wazuh-dashboard server log. The same data is at `GET /api/wazuh_alert_manager/sla/escalation/status` for any signed-in user (the lease `holder`, hostname and pid, only for administrators).
+Errors on the line are sanitised (error type and HTTP status only); the full text is in the wazuh-dashboard server log. The same data is at `GET /api/wazuh_alert_manager/sla/escalation/status` for any signed-in user (the lease `holder`, hostname and pid, only with the `settings.sla` capability).
 
 ## The SLA verdict at close
 
@@ -185,7 +185,7 @@ What it does: one throttled `update_by_query` (500 documents per second) over th
 There is no button for it in the UI. From a shell on a host that can reach the dashboard:
 
 ```bash
-# start it (administrator); 202 with status "running", or 200 "skipped" when another run holds the lease
+# start it (needs the settings.sla capability); 202 with status "running", or 200 "skipped" when another run holds the lease
 curl -sk -u admin:'<password>' -H 'osd-xsrf: true' -X POST \
   https://<dashboard>/api/wazuh_alert_manager/sla/backfill
 
@@ -194,6 +194,8 @@ curl -sk -u admin:'<password>' https://<dashboard>/api/wazuh_alert_manager/sla/b
 ```
 
 The status document (`sla_due_backfill` in the meta index) answers `status` as `running`, `completed`, `partial` (every pass ended with documents changed concurrently - run it again), `failed` or `skipped`, with `started_at`, `finished_at`, `heartbeat_at`, `updated`, `failures`, `version_conflicts`, `policy_version` and a sanitised `error`. A `running` run whose heartbeat stopped for 30 minutes is answered as `failed` (*stale run*). Two replicas cannot run it at once: a `sla-due-backfill` lease in the meta index makes the loser answer `skipped`.
+
+The backfill runs as the user who started it or who saved the policy, and it polls and cancels its own `update_by_query` task. That user therefore needs the cluster permissions `cluster:monitor/task/get` and `cluster:admin/tasks/cancel` in addition to `settings.sla`. `all_access` has them, and from 3.0.1 the installer puts them on `wazuh_alert_manager_admin` (re-run `install.sh --grant-roles` on an existing install). Without them the run ends `failed` with a 403.
 
 ## Configuration keys
 
@@ -221,10 +223,10 @@ The full definitions, bounds and payload fields are in [[Reporting#sla-targets]]
 | Route | Who | Purpose |
 |-------|-----|---------|
 | `GET /api/wazuh_alert_manager/sla/policy` | any signed-in user | `{ policy: { targets, escalations }, updated_at, updated_by, defaults, storedInvalid? }` |
-| `PUT /api/wazuh_alert_manager/sla/policy` | administrator | full replace of targets and escalations; audited; schedules the backfill when targets changed |
+| `PUT /api/wazuh_alert_manager/sla/policy` | `settings.sla` | full replace of targets and escalations; audited; schedules the backfill when targets changed |
 | `GET /api/wazuh_alert_manager/sla/backfill` | any signed-in user | last or current backfill run (`{ status: null }` before the first) |
-| `POST /api/wazuh_alert_manager/sla/backfill` | administrator | start the backfill now (202 running, 200 skipped) |
-| `GET /api/wazuh_alert_manager/sla/escalation/status` | any signed-in user | last scanner tick plus this replica's `enabled` and `tickSeconds` |
+| `POST /api/wazuh_alert_manager/sla/backfill` | `settings.sla` | start the backfill now (202 running, 200 skipped) |
+| `GET /api/wazuh_alert_manager/sla/escalation/status` | any signed-in user | last scanner tick plus this replica's `enabled` and `tickSeconds` (the lease `holder` only with `settings.sla`) |
 
 Policy body for `PUT`: `targets.{critical|high|medium|low}.{resolveMinutes,assignMinutes}` (1-525600) and `escalations[]` with `id`, `name`, `target` (`alert` | `case`), `thresholdPercent` (1-100), `condition` (`unassigned` | `untouched` | `any`), `actions.{assignTo,raiseSeverity,comment,notify[]}` and `enabled`.
 

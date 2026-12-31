@@ -511,6 +511,164 @@ $wamStatusClosed: $euiColorDarkShade;
   color: $euiColorWarningText;
 }
 
+// Queue grouping (alert_group_list.tsx): the "Group by" control of the queue
+// header and the group list that replaces the flat grid. A group row is one
+// CSS grid line whose fixed tracks keep every number in its own right-aligned
+// column; the label is the track that grows. The fixed tracks plus the label
+// floor come to 1028px, inside the 1185px content width of a 1280px
+// viewport. Row height follows the grid's density (inline `min-height` from
+// `densityRowHeight`), and the row carries the same left severity border as
+// a queue row.
+.wamGroupByControl {
+  width: 210px;
+}
+
+.wamGroupView__toolbar {
+  min-height: $euiSizeXL;
+}
+
+.wamGroupView__footer {
+  padding-top: $euiSizeS;
+}
+
+.wamGroupView__more {
+  margin-left: $euiSizeXS;
+  vertical-align: baseline;
+}
+
+.wamGroupList {
+  border-top: $euiBorderThin;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+// Always 2px tall, so a refresh never moves the rows under the cursor.
+.wamGroupList__progress {
+  height: 2px;
+}
+
+.wamGroupRow {
+  @include euiFontSizeS;
+  align-items: center;
+  border-bottom: $euiBorderThin;
+  border-left: 3px solid transparent;
+  column-gap: $euiSizeS;
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: 24px minmax(180px, 1fr) 72px 52px 84px 56px 124px 84px 60px 88px 124px;
+  min-width: 1028px;
+  padding: 0 $euiSizeS;
+  transition: background-color 120ms ease;
+}
+
+.wamGroupList--normal .wamGroupRow,
+.wamGroupList--expanded .wamGroupRow {
+  @include euiFontSizeM;
+}
+
+.wamGroupRow:hover {
+  background-color: rgba($euiColorPrimary, 0.045);
+}
+
+.wamGroupRow--expanded {
+  background-color: $euiColorLightestShade;
+}
+
+.wamGroupList .wamGroupRow--header {
+  @include euiFontSizeXS;
+  color: $euiTextSubduedColor;
+  cursor: default;
+  font-weight: $euiFontWeightSemiBold;
+  min-height: $euiSizeXL;
+
+  &:hover {
+    background-color: transparent;
+  }
+}
+
+.wamGroupRow--critical { border-left-color: $wamSeverityCritical; }
+.wamGroupRow--high { border-left-color: $wamSeverityHigh; }
+.wamGroupRow--medium { border-left-color: $wamSeverityMedium; }
+.wamGroupRow--low { border-left-color: $wamSeverityLow; }
+.wamGroupRow--informational { border-left-color: $wamSeverityLow; }
+
+.wamGroupRow__toggle {
+  display: flex;
+  justify-content: center;
+}
+
+// Label + drill-down icon: the label truncates, the icon keeps its place.
+.wamGroupRow__label {
+  align-items: center;
+  display: flex;
+  gap: $euiSizeXS;
+  min-width: 0;
+}
+
+.wamGroupRow__label .wamTablePrimary {
+  flex: 0 1 auto;
+}
+
+.wamGroupRow__label .euiToolTipAnchor {
+  flex: 0 0 auto;
+}
+
+.wamGroupRow__num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.wamGroupRow__num--zero {
+  color: $euiTextSubduedColor;
+}
+
+.wamGroupRow__severity,
+.wamGroupRow__latest {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+// Status split: a lifecycle-coloured dot before each count, in the hues of
+// the status filter buttons.
+.wamGroupRow__status::before {
+  border-radius: 50%;
+  content: '';
+  display: inline-block;
+  height: 6px;
+  margin-right: $euiSizeXS;
+  vertical-align: middle;
+  width: 6px;
+}
+
+.wamGroupRow__status--open::before { background-color: $wamStatusOpen; }
+.wamGroupRow__status--in_progress::before { background-color: $wamStatusInProgress; }
+.wamGroupRow__status--closed::before { background-color: $wamStatusClosed; }
+
+.wamGroupRow__status.wamGroupRow__num--zero::before {
+  opacity: 0.35;
+}
+
+.wamGroupRow__actions {
+  text-align: right;
+}
+
+.wamGroupRow__select {
+  white-space: nowrap;
+}
+
+// Records of an expanded group: the flat queue's grid, indented under its row.
+.wamGroupRecords {
+  border-bottom: $euiBorderThin;
+  border-left: 3px solid $euiColorLightShade;
+  min-width: 0;
+  padding: $euiSizeS $euiSizeS $euiSizeM $euiSizeL;
+}
+
+.wamGroupRecords__empty {
+  padding: $euiSizeS 0;
+}
+
 // ---------------------------------------------------------------------------
 // 4. Filter bar: query row (search | time | apply), structured filters
 // ---------------------------------------------------------------------------
@@ -2155,6 +2313,229 @@ $wamStatusClosed: $euiColorDarkShade;
   min-width: 0;
 }
 
+// Access (capabilities per security role): the two-layer explanation, the
+// default-mode row, then the roles list beside the capability checklist. Both
+// columns have fixed tracks, so selecting a role or ticking a box never moves
+// anything.
+.wamAccess {
+  min-width: 0;
+}
+
+.wamAccess__layers {
+  display: grid;
+  gap: $euiSizeM $euiSizeL;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.wamAccess__layer {
+  align-items: flex-start;
+  display: flex;
+  gap: $euiSizeS;
+  min-width: 0;
+
+  p {
+    margin-bottom: 0;
+  }
+}
+
+.wamAccess__layerIcon {
+  color: $euiColorPrimary;
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.wamAccess__defaultLabel {
+  flex: 0 0 auto;
+}
+
+.wamAccess__defaultHelp {
+  min-width: 0;
+}
+
+.wamAccess__columns {
+  align-items: start;
+  display: grid;
+  gap: $euiSizeM;
+  grid-template-columns: 320px minmax(0, 1fr);
+}
+
+.wamAccess__roles,
+.wamAccess__capabilities {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.wamAccess__panelHead {
+  align-items: center;
+  border-bottom: $euiBorderThin;
+  display: flex;
+  gap: $euiSizeM;
+  justify-content: space-between;
+  min-height: 56px;
+  padding: $euiSizeS $euiSizeM;
+}
+
+.wamAccess__selected {
+  min-width: 0;
+
+  h4 {
+    font-family: $euiCodeFontFamily;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.wamAccess__quick {
+  display: flex;
+  flex: 0 0 auto;
+  gap: $euiSizeXS;
+}
+
+.wamAccess__roleList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.wamAccess__role {
+  align-items: center;
+  border-bottom: $euiBorderThin;
+  border-left: 3px solid transparent;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px;
+  min-height: 52px;
+  padding-right: $euiSizeS;
+
+  &:hover {
+    background-color: $euiColorLightestShade;
+  }
+}
+
+.wamAccess__role--active,
+.wamAccess__role--active:hover {
+  background-color: rgba($euiColorPrimary, 0.08);
+  border-left-color: $euiColorPrimary;
+}
+
+.wamAccess__roleButton {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: $euiSizeS $euiSizeS $euiSizeS ($euiSizeM - 3px);
+  text-align: left;
+  width: 100%;
+
+  &:focus-visible {
+    outline: 2px solid $euiColorPrimary;
+    outline-offset: -2px;
+  }
+}
+
+.wamAccess__roleName {
+  font-family: $euiCodeFontFamily;
+  font-size: $euiFontSizeS;
+  font-weight: $euiFontWeightMedium;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wamAccess__roleMeta {
+  align-items: center;
+  color: $euiTextSubduedColor;
+  display: flex;
+  font-size: $euiFontSizeXS;
+  gap: $euiSizeS;
+  min-height: 20px;
+}
+
+.wamAccess__roleCount,
+.wamAccess__groupCount {
+  font-variant-numeric: tabular-nums;
+}
+
+.wamAccess__roleAction {
+  display: flex;
+  justify-content: center;
+}
+
+.wamAccess__add {
+  padding: $euiSizeM;
+}
+
+.wamAccess__group {
+  border-bottom: $euiBorderThin;
+  padding: $euiSizeS $euiSizeM $euiSizeM;
+
+  &:last-child {
+    border-bottom: 0;
+  }
+}
+
+.wamAccess__groupHead {
+  align-items: center;
+  display: grid;
+  gap: $euiSizeS;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  min-height: $euiSizeXL;
+}
+
+.wamAccess__groupTitle {
+  color: $euiTitleColor;
+  font-size: $euiFontSizeXS;
+  font-weight: $euiFontWeightBold;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.wamAccess__groupCount {
+  color: $euiTextSubduedColor;
+  font-size: $euiFontSizeXS;
+}
+
+.wamAccess__groupActions {
+  display: flex;
+  gap: $euiSizeXS;
+}
+
+.wamAccess__items {
+  display: grid;
+  gap: $euiSizeS $euiSizeL;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  margin-top: $euiSizeXS;
+}
+
+.wamAccess__item {
+  min-width: 0;
+}
+
+.wamAccess__itemLabel {
+  display: grid;
+  gap: 2px;
+}
+
+.wamAccess__itemName {
+  font-weight: $euiFontWeightMedium;
+}
+
+.wamAccess__itemDescription {
+  color: $euiTextSubduedColor;
+  font-size: $euiFontSizeXS;
+  line-height: 1.4;
+}
+
+@media (max-width: 1100px) {
+  .wamAccess__layers,
+  .wamAccess__columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 // Settings cards share the stat tiles' radius.
 .wamAutomationHealth,
 .wamSyncSettingsPanel,
@@ -2430,6 +2811,259 @@ $wamStatusClosed: $euiColorDarkShade;
   @include euiNumberFormat;
 }
 
+// ATT&CK coverage (Reporting tab): tactic columns in kill-chain order with
+// technique cells stacked under each. Cell shade is one hue in five steps,
+// mixed from the theme's primary colour into its surface, so the light theme
+// runs pale -> deep and the dark theme runs dim -> bright (more is always
+// further from the surface). The count is printed in every cell.
+$wamMitreColumnMin: 120px;
+$wamMitreCellHeight: 46px;
+$wamMitreRamp: (1: 14%, 2: 30%, 3: 48%, 4: 68%, 5: 90%);
+
+// Ink on a ramp step: dark on the light steps, white on the deep ones
+// (brightness by the YIQ weights; no gamma maths, so it compiles everywhere).
+@function wamMitreInk($fill) {
+  $brightness: red($fill) * 299 + green($fill) * 587 + blue($fill) * 114;
+  @return if($brightness > 115000, $euiColorInk, #fff);
+}
+
+.wamMitreCoverage {
+  min-width: 0;
+}
+
+.wamMitreStats__sub {
+  @include euiTextTruncate;
+}
+
+.wamMitrePanel {
+  border-radius: $wamRadiusCard;
+  min-width: 0;
+}
+
+// The matrix scrolls sideways inside its own box. `width: 0` + `min-width:
+// 100%` keeps its 14 columns out of the page's intrinsic width, so the page
+// itself never scrolls horizontally.
+.wamMitreMatrix {
+  min-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: $euiSizeS;
+  scrollbar-width: thin;
+  width: 0;
+}
+
+.wamMitreMatrix:focus {
+  outline: 2px solid $euiColorPrimary;
+  outline-offset: 2px;
+}
+
+.wamMitreMatrix:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.wamMitreMatrix__grid {
+  align-items: start;
+  display: grid;
+  gap: $euiSizeS;
+  grid-template-columns: repeat(14, minmax($wamMitreColumnMin, 1fr));
+  // Room for the header and four cells, so the frame keeps its height while
+  // the data loads.
+  min-height: 240px;
+}
+
+.wamMitreColumn {
+  min-width: 0;
+}
+
+.wamMitreColumn__header {
+  border-bottom: 2px solid $euiColorPrimary;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: $euiSizeXS;
+  padding-bottom: $euiSizeXS;
+}
+
+.wamMitreColumn__name {
+  @include euiFontSizeXS;
+  @include euiTextTruncate;
+  color: $euiTextColor;
+  font-weight: $euiFontWeightSemiBold;
+}
+
+.wamMitreColumn__count {
+  @include euiFontSizeXS;
+  @include euiNumberFormat;
+  @include euiTextTruncate;
+  color: $euiTextSubduedColor;
+}
+
+// A tactic with no detections stays in place, muted: the gap is the point.
+.wamMitreColumn--empty .wamMitreColumn__header {
+  border-bottom-color: $euiColorLightShade;
+}
+
+.wamMitreColumn--empty .wamMitreColumn__name {
+  color: $euiTextSubduedColor;
+  font-weight: $euiFontWeightMedium;
+}
+
+.wamMitreColumn__gap {
+  border: 1px dashed $euiColorLightShade;
+  border-radius: $euiBorderRadius;
+  height: $wamMitreCellHeight;
+}
+
+.wamMitreColumn__cells {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.wamMitreCellPopover,
+.wamMitreCellPopover > .euiPopover__anchor {
+  display: block;
+}
+
+.wamMitreCell {
+  appearance: none;
+  border: 0;
+  border-radius: $euiBorderRadius;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  font: inherit;
+  gap: 1px;
+  height: $wamMitreCellHeight;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 $euiSizeS;
+  text-align: left;
+  width: 100%;
+}
+
+.wamMitreCell:hover,
+.wamMitreCell[aria-expanded='true'] {
+  box-shadow: inset 0 0 0 2px $euiTextColor;
+}
+
+.wamMitreCell:focus {
+  outline: 2px solid $euiColorPrimary;
+  outline-offset: 1px;
+}
+
+.wamMitreCell:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.wamMitreCell__top {
+  align-items: baseline;
+  display: flex;
+  gap: $euiSizeXS;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.wamMitreCell__id,
+.wamMitreCell__count {
+  @include euiFontSizeXS;
+  @include euiNumberFormat;
+  font-weight: $euiFontWeightSemiBold;
+}
+
+.wamMitreCell__id {
+  @include euiTextTruncate;
+}
+
+.wamMitreCell__name {
+  @include euiFontSizeXS;
+  @include euiTextTruncate;
+}
+
+@each $step, $weight in $wamMitreRamp {
+  $fill: mix($euiColorPrimary, $euiColorEmptyShade, $weight);
+
+  .wamMitreCell--s#{$step} {
+    background: $fill;
+    color: wamMitreInk($fill);
+  }
+}
+
+.wamMitreLegend {
+  @include euiFontSizeXS;
+  align-items: center;
+  color: $euiTextSubduedColor;
+  display: flex;
+  flex-wrap: wrap;
+  gap: $euiSizeXS $euiSizeS;
+}
+
+.wamMitreLegend__scale {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.wamMitreLegend__swatch {
+  border-radius: 2px;
+  display: inline-block;
+  height: 12px;
+  width: 24px;
+}
+
+.wamMitreLegend__note {
+  flex: 1 1 320px;
+}
+
+.wamMitreDetail {
+  max-width: 100%;
+  width: 280px;
+}
+
+.wamMitreDetail__list {
+  @include euiFontSizeS;
+  display: grid;
+  gap: 2px $euiSizeM;
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin: 0;
+}
+
+.wamMitreDetail__list dt {
+  color: $euiTextSubduedColor;
+}
+
+.wamMitreDetail__list dd {
+  @include euiNumberFormat;
+  margin: 0;
+  text-align: right;
+}
+
+.wamMitreDetail__rules {
+  @include euiFontSizeXS;
+  list-style: none;
+  margin: $euiSizeXS 0 0;
+  padding: 0;
+}
+
+.wamMitreDetail__rules li {
+  display: flex;
+  gap: $euiSizeS;
+}
+
+.wamMitreDetail__ruleCount {
+  @include euiNumberFormat;
+  flex: 0 0 auto;
+  font-weight: $euiFontWeightSemiBold;
+  min-width: 3ch;
+  text-align: right;
+}
+
+.wamMitreDetail__ruleText {
+  @include euiTextTruncate;
+  min-width: 0;
+}
+
 // ---------------------------------------------------------------------------
 // 9. Narrow screens
 // ---------------------------------------------------------------------------
@@ -2597,4 +3231,50 @@ $wamStatusClosed: $euiColorDarkShade;
   .wamReportToolbar .wamReportDatePicker {
     display: none;
   }
+}
+
+// Linked alerts/findings table of the case flyout: the description leads, the
+// narrow facts sit in fixed columns, and a severity rail marks each row.
+.wamLinkedHeader__counts {
+  display: inline-flex;
+  align-items: center;
+  gap: $euiSizeM;
+  flex-wrap: wrap;
+}
+
+.wamLinkedHeader__count {
+  display: inline-flex;
+  align-items: center;
+  gap: $euiSizeXS;
+  font-variant-numeric: tabular-nums;
+}
+
+.wamLinkedTable {
+  .euiTableRowCell {
+    vertical-align: middle;
+  }
+
+  .euiTableCellContent {
+    padding-top: $euiSizeS;
+    padding-bottom: $euiSizeS;
+  }
+
+  .wamTablePrimary strong {
+    font-weight: $euiFontWeightMedium;
+  }
+}
+
+.wamLinkedTable__row > td:first-child .euiTableCellContent { padding-left: $euiSizeM; }
+.wamLinkedTable thead th:first-child .euiTableCellContent { padding-left: $euiSizeM; }
+.wamLinkedTable__row > td:first-child { box-shadow: inset 3px 0 0 $wamSeverityLow; }
+.wamLinkedTable__row--critical > td:first-child { box-shadow: inset 3px 0 0 $wamSeverityCritical; }
+.wamLinkedTable__row--high > td:first-child { box-shadow: inset 3px 0 0 $wamSeverityHigh; }
+.wamLinkedTable__row--medium > td:first-child { box-shadow: inset 3px 0 0 $wamSeverityMedium; }
+
+.wamLinkedTable__actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  white-space: nowrap;
 }

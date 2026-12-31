@@ -48,10 +48,11 @@ describe('SettingsNav', () => {
     expect([...grouped].sort()).toEqual([...SETTINGS_SECTION_IDS].sort());
     expect(new Set(grouped).size).toBe(SETTINGS_SECTION_IDS.length);
     const items = buildSettingsNavItems({ activeId: 'about', onSelect: () => {} });
-    expect(items.map((item) => item.id)).toEqual(['group-workflow', 'group-intelligence', 'group-data', 'about']);
+    expect(items.map((item) => item.id)).toEqual(['group-workflow', 'group-intelligence', 'group-data', 'group-administration', 'about']);
     expect(items[0].items?.map((item) => item.id)).toEqual(['automation', 'task-lists', 'sla', 'notifications']);
-    expect(items[3].isSelected).toBe(true);
-    expect(items[3]['data-test-subj']).toBe('wamSettingsNav-about');
+    expect(items[3].items?.map((item) => item.id)).toEqual(['access']);
+    expect(items[4].isSelected).toBe(true);
+    expect(items[4]['data-test-subj']).toBe('wamSettingsNav-about');
   });
 
   test('labels and ids are stable for deep links', () => {
@@ -79,8 +80,8 @@ describe('SettingsNav', () => {
   test('renders an uppercase heading per group, a rule between groups and an icon per item', () => {
     const { container } = render(<SettingsNav activeId="reports" onSelect={() => {}} />);
     const headings = Array.from(container.querySelectorAll('.wamNavHeading')).map((node) => node.textContent);
-    expect(headings).toEqual(['Workflow', 'Intelligence', 'Data']);
-    expect(settingsGroupHasHeading(SETTINGS_NAV_GROUPS[3])).toBe(false);
+    expect(headings).toEqual(['Workflow', 'Intelligence', 'Data', 'Administration']);
+    expect(settingsGroupHasHeading(SETTINGS_NAV_GROUPS[4])).toBe(false);
     expect(screen.getByTestId('wamSettingsNavGroup-workflow').tagName).toBe('H4');
     expect(container.querySelectorAll('.wamSettingsNav__rule').length).toBe(SETTINGS_NAV_GROUPS.length - 1);
     expect(container.querySelectorAll('.wamSettingsNav__group').length).toBe(SETTINGS_NAV_GROUPS.length);

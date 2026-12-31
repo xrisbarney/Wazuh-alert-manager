@@ -1,4 +1,4 @@
-import { CorrelationEntity, CorrelationRule } from '../../common';
+import { CorrelationEntity, CorrelationRule, recordEnrichmentVerdict } from '../../common';
 import { bandsAtOrAboveLevel, meetsMinLevel } from '../../common/severity';
 import { criticalitiesAtOrAbove, meetsMinAssetCriticality } from './assets/matcher';
 
@@ -112,6 +112,20 @@ export function buildMatchFilters(match: CorrelationRule['match']): any[] {
   if (match.minAssetCriticality) {
     filter.push({ terms: { 'asset.criticality': criticalitiesAtOrAbove(match.minAssetCriticality) } });
   }
+  // Enrichment verdict (v3.1): a pre-filter only. Either field holding one of
+  // the listed verdicts is a superset of "the worst verdict is listed";
+  // evaluateAlertMatch decides on the fetched record.
+  if (match.enrichmentVerdicts?.length) {
+    filter.push({
+      bool: {
+        should: [
+          { terms: { 'enrichment.worst_verdict': match.enrichmentVerdicts } },
+          { terms: { 'threat.matches.verdict': match.enrichmentVerdicts } },
+        ],
+        minimum_should_match: 1,
+      },
+    });
+  }
   return filter;
 }
 
@@ -148,6 +162,13 @@ export function evaluateAlertMatch(rule: CorrelationRule, source: any): RuleMatc
   if (m.ruleGroups?.length) {
     const groups: string[] = Array.isArray(source?.rule?.groups) ? source.rule.groups : [];
     if (!m.ruleGroups.some((g) => groups.includes(g))) return { supported: true, matched: false };
+  }
+  // Enrichment verdict (v3.1): a record without any verdict never matches, so
+  // a rule carrying the condition is skipped at ingestion and evaluated when
+  // the verdict sweep re-admits the record (automation_readmission.ts).
+  if (m.enrichmentVerdicts?.length) {
+    const verdict = recordEnrichmentVerdict(source);
+    if (!verdict || !m.enrichmentVerdicts.includes(verdict)) return { supported: true, matched: false };
   }
   return { supported: true, matched: true };
 }

@@ -79,6 +79,15 @@ export const configSchema = schema.object({
       tickSeconds: schema.number({ defaultValue: 5, min: 1, max: 300 }),
     }),
   }),
+  enrichment: schema.object({
+    // Automatic enrichment (v3.1): the lease-based job that looks up the
+    // indicators of new records. This is only the kill-switch and the tick;
+    // what it looks up is set under Settings > Enrichment (off by default).
+    auto: schema.object({
+      enabled: schema.boolean({ defaultValue: true }),
+      tickSeconds: schema.number({ defaultValue: 30, min: 10, max: 3600 }),
+    }),
+  }),
   reports: schema.object({
     // Scheduled summaries (step 5.4): the lease-based scheduler that renders
     // each `report_schedules` entry at its UTC slot. One replica runs it.

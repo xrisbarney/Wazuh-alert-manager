@@ -28,6 +28,21 @@ export function worstEnrichmentVerdict(items: ReadonlyArray<Pick<AlertEnrichment
   return best;
 }
 
+/**
+ * The verdict an automation rule's `match.enrichmentVerdicts` condition
+ * compares (v3.1): the worst of the stored lookup verdict
+ * (`enrichment.worst_verdict`, written by on-demand and automatic lookups)
+ * and the native verdicts the projection carries (`threat.matches[].verdict`:
+ * 4.x VirusTotal / Maltiverse / CDB IOC hints, 5.0 engine enrichments). Null
+ * when the record holds neither, which never satisfies the condition.
+ */
+export function recordEnrichmentVerdict(source: any): EnrichmentVerdict | null {
+  const candidates: Array<{ verdict: unknown }> = [{ verdict: source?.enrichment?.worst_verdict }];
+  const matches = source?.threat?.matches;
+  if (Array.isArray(matches)) for (const match of matches) candidates.push({ verdict: match?.verdict });
+  return worstEnrichmentVerdict(candidates as any);
+}
+
 /** Stored items of one indicator (every source), newest first. */
 export function enrichmentItemsFor(
   enrichment: AlertEnrichment | null | undefined,

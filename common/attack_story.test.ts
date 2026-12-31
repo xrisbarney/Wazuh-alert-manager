@@ -62,3 +62,15 @@ describe('buildAttackStory', () => {
     expect(story.phases[0]).toMatchObject({ tactic: 'Persistence', maxLevel: 11, alertCount: 2 });
   });
 });
+
+describe('normalizeTactic', () => {
+  const { normalizeTactic } = require('./attack_story');
+
+  test('folds the newer Stealth / Defense Impairment tactics into Defense Evasion', () => {
+    // Seen live on Wazuh 5.0: T1222 tagged "Defense Impairment".
+    expect(normalizeTactic('Defense Impairment')).toBe('Defense Evasion');
+    expect(normalizeTactic('stealth')).toBe('Defense Evasion');
+    expect(normalizeTactic('defense-evasion')).toBe('Defense Evasion');
+    expect(normalizeTactic('Not A Tactic')).toBeNull();
+  });
+});

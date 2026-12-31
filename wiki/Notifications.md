@@ -10,7 +10,7 @@ The page works the same on Wazuh 5.0 and Wazuh 4.x: same channel kinds, same eve
 
 | Need | Why |
 |------|-----|
-| A user whose effective OpenSearch Security roles include `all_access` | Only a plugin administrator can edit channels, save the settings, run **Test** or **Retry** an outbox entry. Everyone else sees a read-only summary and the outbox. SSO/LDAP group names do not count; the Security role mapping does. |
+| The **Notifications** capability (`settings.notifications`) | Needed to edit channels, save the settings, run **Test**, **Retry** an outbox entry and read full delivery errors. The `all_access` and `wazuh_alert_manager_admin` roles hold it, and an administrator can grant it to any other role under **Settings > Administration > Access** (see [[Building a custom role|Custom-Roles]]). Everyone else sees a read-only summary and the redacted outbox. SSO/LDAP group names do not count; the Security role mapping does. |
 | The `wazuh_alert_manager_notify` role mapped to the dashboard's indexer user (default `kibanaserver`) | The dispatcher delivers to Notifications channels through an inline Alerting execution as that user. `install.sh` creates and maps the role on both lines (opt out with `--skip-notification-role`). Without it every Notifications-channel delivery records a 403 and stays queued. |
 | `notifications_read_access` (reserved role) on the people who pick channels | The channel picker lists the indexer's Notifications channels **as you**. The installer does not grant this role. Without it you can still paste a channel's config id by hand. |
 | `WAZUH_ALERT_MANAGER_ENCRYPTION_KEY` on the wazuh-dashboard service | Needed only for a direct webhook with a signing secret. The page shows a red **Encryption key not configured** callout (with `openssl rand -base64 32`) when a webhook channel exists and the key is missing. Never a yml value. How to set it: [[Installation#environment-variables-on-the-dashboard-service]]. |
@@ -111,9 +111,9 @@ The deep link is app-relative (`/app/wazuh-alert-manager?tab=cases&case=<id>` or
 
 The **Delivery outbox** panel sits under the channels on the same page and is visible to every signed-in user; it refreshes every 15 seconds while the page is open and keeps the pages you added with **Load more**.
 
-- Stats: **Pending**, **Sending**, **Sent**, **Failed**, **Dead**, **Last dispatcher tick** (a time, `disabled`, or `never`) and, for administrators, **Lease holder**.
-- A warning callout appears when the dispatcher is disabled on this replica (`wazuh_alert_manager.notifications.dispatcher.enabled: false`), and **Last dispatcher errors (n)** lists the last recorded errors (administrators only).
-- **Filter by status** (All statuses or one of the five), then the table: **Event** (the subject in the tooltip), **Channel** (id plus *(direct webhook)* / *(Notifications channel)*), **Target** (`case: <id>` / `alert: <id>` / `report: <id>`, a link that opens the case or alert flyout, with a copy button), **Attempts**, **Status** (tooltip: *Sent <time>*, *Next attempt <time>*, *Claimed <time>*, or *Gave up; an administrator can retry it*), **Last error** (`HTTP <code>: <80-char preview>`, full text in the tooltip), **Created**, and for administrators **Actions** with **Retry** on failed and dead rows.
+- Stats: **Pending**, **Sending**, **Sent**, **Failed**, **Dead**, **Last dispatcher tick** (a time, `disabled`, or `never`) and, with the **Notifications** capability, **Lease holder**.
+- A warning callout appears when the dispatcher is disabled on this replica (`wazuh_alert_manager.notifications.dispatcher.enabled: false`), and **Last dispatcher errors (n)** lists the last recorded errors (with the **Notifications** capability only).
+- **Filter by status** (All statuses or one of the five), then the table: **Event** (the subject in the tooltip), **Channel** (id plus *(direct webhook)* / *(Notifications channel)*), **Target** (`case: <id>` / `alert: <id>` / `report: <id>`, a link that opens the case or alert flyout, with a copy button), **Attempts**, **Status** (tooltip: *Sent <time>*, *Next attempt <time>*, *Claimed <time>*, or *Gave up; an administrator can retry it*), **Last error** (`HTTP <code>: <80-char preview>`, full text in the tooltip), **Created**, and with the **Notifications** capability **Actions** with **Retry** on failed and dead rows.
 - Empty states: *Nothing has been queued yet.* / *No <status> entries.*
 
 ### Status lifecycle
@@ -131,14 +131,14 @@ A **403** from either transport is recorded verbatim in `last_error` with the hi
 ### Retry an entry
 
 1. Filter by **Failed** or **Dead** (or find the row).
-2. Click **Retry** (administrators only). The entry goes back to `pending`, due now, with its attempt count kept, so a persistent failure is dead again after one more attempt. Repair the channel or the role first.
+2. Click **Retry** (needs the **Notifications** capability, `settings.notifications`). The entry goes back to `pending`, due now, with its attempt count kept, so a persistent failure is dead again after one more attempt. Repair the channel or the role first.
 3. The toast reads **Notification queued for retry** (or **Retry failed** with the reason, for example `is sent; only failed or dead entries can be retried`). Each retry is audited as `notification_retried`.
 
 ### Dispatcher
 
 The dispatcher runs on every dashboard replica, but only the holder of the `notification_dispatcher` lease (meta index, TTL = max(3 x tick, 30 s)) delivers; the tick is `wazuh_alert_manager.notifications.dispatcher.tickSeconds` (default 5 s). Each tick claims up to 50 due entries, resolves each channel from the cached settings (30 s cache; other replicas see a save within 30 s), sends through the direct webhook or the inline Alerting `_execute`, and records the outcome. While **Delivery** is off nothing is claimed: entries stay `pending` until an administrator enables notifications. The lease is renewed every 5 deliveries and whenever a third of the TTL has elapsed; if another replica has taken the lease meanwhile, the holder puts its undelivered claims back to `pending` (no attempt counted) and leaves the status doc to the new holder. The last tick's summary (`claimed`, `sent`, `failed`, `dead`, last ten errors) is in the meta doc `notification_dispatcher_status`; an idle tick rewrites it at most once a minute.
 
-Non-administrators see the outbox without the lease holder and without error texts: each entry's `last_error` is reduced to *Delivery failed (HTTP <code>); an administrator can read the recorded error.* (plus the role hint on a 403), because the recorded text can name the receiver host, the egress-policy reason or up to 200 bytes of the receiver's answer.
+Users without the **Notifications** capability (`settings.notifications`) see the outbox without the lease holder and without error texts: each entry's `last_error` is reduced to *Delivery failed (HTTP <code>); an administrator can read the recorded error.* (plus the role hint on a 403), because the recorded text can name the receiver host, the egress-policy reason or up to 200 bytes of the receiver's answer.
 
 ## Direct webhooks
 
@@ -215,10 +215,10 @@ Environment variables on the wazuh-dashboard service (never yml): `WAZUH_ALERT_M
 
 | Who | Needs |
 |-----|-------|
-| Administrator editing bindings, running **Test**, retrying outbox entries | `all_access` in the effective Security roles. |
-| Any signed-in user | May read the bindings (`GET /notifications/settings` answers `redacted: true` with each channel reduced to id, name, kind, enabled and events) and the outbox (redacted as above). Administrators get the full masked document; webhook secrets are never returned to anyone, only `secretConfigured`. |
+| Editing bindings, running **Test**, retrying outbox entries, reading one outbox entry with its payload | The **Notifications** capability (`settings.notifications`): held by `all_access` and `wazuh_alert_manager_admin`, or granted to a custom role under **Settings > Administration > Access** (see [[Building a custom role|Custom-Roles]]). |
+| Any signed-in user | May read the bindings (`GET /notifications/settings` answers `redacted: true` with each channel reduced to id, name, kind, enabled and events) and the outbox (redacted as above). Holders of `settings.notifications` get the full masked document; webhook secrets are never returned to anyone, only `secretConfigured`. |
 | The channel picker (`GET /notifications/channels`) | Lists `GET /_plugins/_notifications/configs` **as the signed-in user**: needs `notifications_read_access`. Without it the picker shows the **Cannot list Notifications channels** callout and lets you paste a config id; a 403 is never an error toast. |
-| Test send through a Notifications channel | Runs **as you**: your account needs `cluster:admin/opendistro/alerting/monitor/execute` (`wazuh_alert_manager_notify` or `alerting_full_access`). |
+| Test send through a Notifications channel | Runs **as you**: your account needs `cluster:admin/opendistro/alerting/monitor/execute` (`wazuh_alert_manager_admin` carries the delivery permissions; otherwise `wazuh_alert_manager_notify` or `alerting_full_access`). |
 | The dispatcher | Runs as the dashboard service user, which `install.sh` maps to `wazuh_alert_manager_notify`: cluster `cluster:admin/opendistro/alerting/monitor/execute`, `cluster:admin/opensearch/notifications/configs/get`, `cluster:admin/opensearch/notifications/feature/publish`, plus `read` on `wazuh-alert-manager-v2-notifications*`. The reserved `alerting_full_access` is deliberately not used. If the installer had no indexer admin credentials it prints the exact role and mapping JSON to create by hand. |
 
 To create the role by hand (what the installer prints):
@@ -246,7 +246,7 @@ Every save writes an activity event `notification_settings_updated` on `system/n
 
 ## Routes for scripting
 
-All under `/api/wazuh_alert_manager`: `GET` / `PUT /notifications/settings` (PUT is a full replace, administrators), `GET /notifications/channels`, `POST /notifications/test/{channelId}` (administrators; 404 *is not saved. Save the settings first.* for an unsaved id), `GET /notifications/outbox?status=&channelId=&event=&cursor=&limit=` (page 50, limit up to 200, newest first, payload not listed), `GET /notifications/outbox/{id}` (administrators; includes the payload), `POST /notifications/outbox/{id}/retry` (administrators), `GET /notifications/status` (dispatcher status; `holder` and error texts for administrators only). On the wire a webhook `secret` of `""` or absent keeps the stored secret, a string replaces it and `null` clears it; `webhook.contentType` is fixed to `application/json`.
+All under `/api/wazuh_alert_manager`: `GET` / `PUT /notifications/settings` (PUT is a full replace and needs `settings.notifications`), `GET /notifications/channels`, `POST /notifications/test/{channelId}` (`settings.notifications`; 404 *is not saved. Save the settings first.* for an unsaved id), `GET /notifications/outbox?status=&channelId=&event=&cursor=&limit=` (page 50, limit up to 200, newest first, payload not listed), `GET /notifications/outbox/{id}` (`settings.notifications`; includes the payload), `POST /notifications/outbox/{id}/retry` (`settings.notifications`), `GET /notifications/status` (dispatcher status; `holder` and error texts only with `settings.notifications`). On the wire a webhook `secret` of `""` or absent keeps the stored secret, a string replaces it and `null` clears it; `webhook.contentType` is fixed to `application/json`.
 
 ## Known issues
 

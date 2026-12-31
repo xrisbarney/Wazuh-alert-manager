@@ -190,14 +190,16 @@ Besides the sync job and the automation worker lanes, four lease-based jobs run 
 | SLA due backfill | `sla-due-backfill` | on demand | Recomputes due timestamps as a throttled `update_by_query` task after a policy change (band derived from `severity_label` on 5.0, `rule.level` on 4.x). |
 | Notification dispatcher | `notification_dispatcher` | `notifications.dispatcher.tickSeconds`, default 5 | Claims due outbox entries and delivers them through the bound channel, with backoff and dead-lettering. |
 | Report scheduler | `report_scheduler` | `reports.scheduler.tickSeconds`, default 60 | Renders each schedule's UTC slot once and stores the Markdown as `report_run:<id>`. |
+| Automatic enrichment | `enrichment_auto` | `enrichment.auto.tickSeconds`, default 30 | Looks up the indicators of new records without a verdict, within the budget set under Settings > Enrichment (off there by default). |
+| Automation re-admission | `automation_readmission` | fixed, 5 s | Feeds the automation queue with rule runs on existing records and with records whose enrichment verdict was stored after ingestion. Always on, like the automation worker. |
 
-Every one of them is optional (`enabled: false` under the matching `wazuh_alert_manager.*` key stops it on that replica) and none is required for the workbench to function. The lifecycle check runs on a fixed five-minute timer and the automation worker lanes lease themselves through the executions index.
+Every one of them except the re-admission driver is optional (`enabled: false` under the matching `wazuh_alert_manager.*` key stops it on that replica) and none is required for the workbench to function. The lifecycle check runs on a fixed five-minute timer and the automation worker lanes lease themselves through the executions index.
 
 ## Browser applications and API
 
 The browser provides the **Workbench** (the Findings or Alerts queue, Cases, and Settings for automation, task lists, SLA, notifications, AI analysis, enrichment, assets, reports, background sync, storage and lifecycle) plus **Reporting** for operational metrics. Browser code uses schema-validated plugin routes under `/api/wazuh_alert_manager`; it does not write indices through Console proxy endpoints.
 
-Administrative settings and destructive lifecycle actions use the current Wazuh/OpenSearch Dashboards security context: plugin administration needs the effective `all_access` role, lifecycle management `all_access` or `index_management_full_access`. Read-only users can inspect permitted data, while changes require those roles. Background ingestion runs as the dashboard service identity, so that identity's access decides what is projected:
+Administrative settings and destructive lifecycle actions use the current Wazuh/OpenSearch Dashboards security context: every state-changing action needs a plugin capability that an administrator assigns to OpenSearch Security role names under **Settings > Administration > Access** (`all_access` and `wazuh_alert_manager_admin` hold all of them; see [[Building a custom role|Custom-Roles]]), and lifecycle management needs `all_access` or `index_management_full_access`. Users without a capability can still read and export the data their index permissions allow. Background ingestion runs as the dashboard service identity, so that identity's access decides what is projected:
 
 - **On Wazuh 5.0:** the installer maps `wazuh_alert_manager_store` (plugin stores), `wazuh_alert_manager_native_read` and `wazuh_alert_manager_notify` to the dashboard user; findings are readable through the existing dashboard grants.
 - **On Wazuh 4.x:** the dashboard user's `manage_wazuh_index` already covers `wazuh-alerts-*` and the plugin stores; the installer adds `wazuh_alert_manager_native_read` and `wazuh_alert_manager_notify`.
@@ -232,6 +234,8 @@ Every key lives under the snake_case path `wazuh_alert_manager.*` in the dashboa
 | `notifications.dispatcher.tickSeconds` | `5` | 1-300 | Dispatcher tick. See [[Notifications#configuration]]. |
 | `reports.scheduler.enabled` | `true` | — | Starts the scheduled-summary renderer on this replica. |
 | `reports.scheduler.tickSeconds` | `60` | 15-3600 | Scheduler tick. See [[Reporting#scheduled-summaries]]. |
+| `enrichment.auto.enabled` | `true` | — | Kill-switch for the automatic enrichment job on this replica; the job stays idle until it is turned on in the settings. See [[Enrichment#automatic-enrichment]]. |
+| `enrichment.auto.tickSeconds` | `30` | 10-3600 | Automatic enrichment tick. |
 
 Of the `sync.*` keys only `enabled` and `intervalSeconds` have a UI control; `sourceMode`, `sourceIndexPattern`, `initialLookbackMinutes`, `batchSize`, `minRuleLevel`, `minSeverityLabel` and `overlapSeconds` are yml-only. Automation, task lists, SLA targets, notification channels, enrichment sources, asset entries and report schedules have no yml keys at all: they are stored settings edited from the Settings pages.
 

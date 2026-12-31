@@ -308,3 +308,114 @@ describe('AlertsView wiring (step 13.1)', () => {
     expect(screen.getByTestId('wamAlertQueueEmpty')).not.toBeNull();
   });
 });
+
+/**
+ * Group-by mode: the header control, the swap between the flat grid and the
+ * group list, and what each mode asks the API for.
+ */
+describe('AlertsView group-by', () => {
+  const groupsResponse = (groupBy = 'rule') => ({
+    groupBy,
+    sort: 'count',
+    size: 50,
+    total: 42,
+    totalGroups: 1,
+    totalGroupsApproximate: false,
+    otherCount: 0,
+    missingCount: 0,
+    multiValued: false,
+    groups: [{
+      key: '5710', missing: false, label: 'sshd: attempt to login using a non-existent user', count: 42,
+      statusCounts: { open: 40, in_progress: 2, closed: 0 }, maxSeverityBand: 'medium', maxLevel: 5,
+      latest: new Date(NOW).toISOString(), agents: 2, unassigned: 40,
+    }],
+  });
+  const groupedApi = (overrides: Record<string, any> = {}) =>
+    mockApi({ fetchAlertGroups: jest.fn(async (_filters: any, opts: any) => groupsResponse(opts.groupBy)), ...overrides });
+  const pickGroupBy = async (value: string) => {
+    await act(async () => {
+      fireEvent.change(screen.getByTestId('wamAlertGroupBy'), { target: { value } });
+    });
+  };
+
+  test('the queue starts flat with the control on None', async () => {
+    const api = groupedApi();
+    await renderView(api);
+    expect((screen.getByTestId('wamAlertGroupBy') as HTMLSelectElement).value).toBe('none');
+    expect(screen.getByTestId('wamAlertQueueGrid')).not.toBeNull();
+    expect(api.fetchAlertGroups).not.toHaveBeenCalled();
+  });
+
+  test('picking a dimension swaps the grid for the group list under the applied filters, and is remembered', async () => {
+    const api = groupedApi();
+    await renderView(api);
+    await pickGroupBy('rule');
+    expect(screen.queryByTestId('wamAlertQueueGrid')).toBeNull();
+    expect(screen.getAllByTestId('wamAlertGroupRow')).toHaveLength(1);
+    const [filters, opts] = api.fetchAlertGroups.mock.calls[0];
+    expect(filters).toMatchObject({ statuses: ['open', 'in_progress'], from: 'now-24h', to: 'now' });
+    expect(opts).toEqual({ groupBy: 'rule', sort: 'count', size: 50 });
+    expect(window.localStorage.getItem(`${ALERT_GRID_STORAGE_KEY}.groupBy`)).toBe('"rule"');
+    // The count tiles keep working.
+    expect(screen.getByTestId('wamAlertQueueStats')).not.toBeNull();
+    expect(api.fetchAlertCounts).toHaveBeenCalled();
+  });
+
+  test('a remembered grouping is restored on load without reading the flat page', async () => {
+    window.localStorage.setItem(`${ALERT_GRID_STORAGE_KEY}.groupBy`, '"agent"');
+    const api = groupedApi();
+    await renderView(api);
+    expect((screen.getByTestId('wamAlertGroupBy') as HTMLSelectElement).value).toBe('agent');
+    expect(api.fetchAlertGroups.mock.calls[0][1].groupBy).toBe('agent');
+    expect(api.fetchAlerts).not.toHaveBeenCalled();
+    expect(screen.getAllByTestId('wamAlertGroupRow')).toHaveLength(1);
+  });
+
+  test('expanding a group reads its records through the list route and feeds the bulk-actions bar', async () => {
+    const api = groupedApi();
+    await renderView(api);
+    await pickGroupBy('rule');
+    const flatCalls = api.fetchAlerts.mock.calls.length;
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('wamAlertGroupToggle'));
+    });
+    expect(api.fetchAlerts.mock.calls.length).toBe(flatCalls + 1);
+    const [filters, opts] = api.fetchAlerts.mock.calls[flatCalls];
+    expect(filters).toMatchObject({ statuses: ['open', 'in_progress'], groupBy: 'rule', groupKey: '5710' });
+    expect(opts).toEqual({ from: 0, size: 20, sortField: '@timestamp', sortDirection: 'desc' });
+    expect(screen.getByTestId('wamAlertGroupGrid')).not.toBeNull();
+    expect(document.querySelectorAll('.wamAlertRow').length).toBe(2);
+    expect(screen.queryByTestId('wamBulkSetStatus')).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getAllByTestId('wamQueueSelectRow')[0]);
+    });
+    expect(screen.getByTestId('wamBulkSetStatus')).not.toBeNull();
+  });
+
+  test('the filter icon of a group applies it as a filter and returns to the flat list', async () => {
+    const api = groupedApi();
+    const { onToast } = await renderView(api);
+    await pickGroupBy('rule');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('wamAlertGroupFilter'));
+    });
+    expect((screen.getByTestId('wamAlertGroupBy') as HTMLSelectElement).value).toBe('none');
+    expect(screen.queryByTestId('wamAlertGroupView')).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('wamAlertQueueGrid')).not.toBeNull());
+    const calls = api.fetchAlerts.mock.calls;
+    expect(calls[calls.length - 1][0]).toMatchObject({ ruleIds: ['5710'] });
+    expect(lastFetch(api)).toMatchObject({ from: 0 });
+    expect(window.localStorage.getItem(`${ALERT_GRID_STORAGE_KEY}.groupBy`)).toBe('"none"');
+    expect(onToast).toHaveBeenCalledWith('Filtered to group', 'success', 'sshd: attempt to login using a non-existent user');
+  });
+
+  test('switching back to None reads the flat page again', async () => {
+    const api = groupedApi();
+    await renderView(api);
+    await pickGroupBy('severity');
+    const flatCalls = api.fetchAlerts.mock.calls.length;
+    await pickGroupBy('none');
+    expect(api.fetchAlerts.mock.calls.length).toBe(flatCalls + 1);
+    expect(screen.getByTestId('wamAlertQueueGrid')).not.toBeNull();
+  });
+});

@@ -329,7 +329,7 @@ relationship document; existing relationships are never replaced or hidden.
 Every link or unlink made through the Workbench writes the relationship first
 and rebuilds `alert_ids` as a compatibility view.
 
-The backfill itself is an administrator action, resumable in batches:
+The backfill itself needs the **System maintenance** capability (`system.maintain`, held by `all_access` and `wazuh_alert_manager_admin`; see [[Building a custom role|Custom-Roles]]) and is resumable in batches:
 
 ```text
 POST /api/wazuh_alert_manager/cases/evidence-backfill   {"batchSize": 50}

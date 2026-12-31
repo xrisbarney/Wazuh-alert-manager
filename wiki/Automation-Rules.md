@@ -12,17 +12,18 @@ Rules are evaluated in this order:
 2. **Trigger** applies entity predicates and decides when to fire.
 3. **Actions** update Workbench status, assignment, a deduplicated case, or send a notification.
 
-Rule editing, preview, activation, rollback, deletion, queue settings, and dead-letter mutations require the effective Wazuh/OpenSearch Security `all_access` role. Everyone else sees the page read-only, with the callout **Automation rules are read only for your role**. SSO, LDAP, or organizational-unit names are not authorization inputs by themselves; configure the mapped Wazuh user roles as described in the [Wazuh user administration documentation](https://documentation.wazuh.com/current/user-manual/user-administration/index.html). The installer-created roles (`wazuh_alert_manager_store` on Wazuh 5.0, `wazuh_alert_manager_native_read` and `wazuh_alert_manager_notify` on both lines) grant index and delivery access only; they do not make a user an automation administrator.
+Rule editing, preview, activation, rollback, deletion and running a rule on existing records need the **Manage automation rules** capability (`rules.manage`). Queue settings and dead-letter retry or resolve need **Operate the automation queue** (`automation.operate`). The `all_access` and `wazuh_alert_manager_admin` roles hold both, and an administrator can grant either one to any other OpenSearch Security role under **Settings > Administration > Access** (see [[Building a custom role|Custom-Roles]]). Everyone else sees the page read-only, with the callout **Automation rules are read only for your role**. A rule runs in the background with the plugin's own account, so someone with `rules.manage` can write a rule that assigns or closes records they could not change by hand; treat it as a trusted capability. SSO, LDAP, or organizational-unit names are not authorization inputs by themselves; configure the mapped Wazuh user roles as described in the [Wazuh user administration documentation](https://documentation.wazuh.com/current/user-manual/user-administration/index.html). The installer-created roles (`wazuh_alert_manager_store` on Wazuh 5.0, `wazuh_alert_manager_native_read` and `wazuh_alert_manager_notify` on both lines) grant index and delivery access only; they carry no capability.
 
 ## Before you start
 
 | Need | Why | Where |
 |------|-----|-------|
-| Plugin administrator (`all_access`) | Creates, previews, enables and rolls back rules; everyone else reads them. | [[Installation#role-grants]] |
+| The **Manage automation rules** capability (`rules.manage`) | Creates, previews, enables, rolls back and deletes rules and runs one on existing records; everyone else reads them. The `all_access` and `wazuh_alert_manager_admin` roles hold it. | [[Building a custom role|Custom-Roles]] |
+| The **Operate the automation queue** capability (`automation.operate`) | Pauses the queue, changes its caps, retries or resolves dead letters. Held by the same two roles. | [[Building a custom role|Custom-Roles]] |
 | Task lists (optional) | The **Apply task list** action on a created case needs a task list defined first. | [[User Guide#task-lists|User-Guide#task-lists]] |
 | Notification channels (optional) | The **Notify** action needs channel ids from **Settings > Workflow > Notifications**. | [[Notifications]] |
 | Asset entries (optional) | The **Asset criticality** match condition compares against the entries under **Settings > Intelligence > Assets**. | [[Assets]] |
-| Enrichment sources (optional) | The **Indicator verdict** match condition needs at least one enabled source. | [[Enrichment]] |
+| Enrichment sources (optional) | The **Enrichment verdict** match condition needs a verdict on the record: at least one enabled source, and automatic enrichment switched on unless analysts look records up by hand. | [[Enrichment]] |
 | Source-side severity floor | `wazuh_alert_manager.sync.minSeverityLabel` (5.0) / `sync.minRuleLevel` (4.x) drops records before any rule sees them. | [[Architecture#configuration-keys-opensearch_dashboardsyml]] |
 
 ## The rule editor
@@ -49,8 +50,9 @@ All populated Match fields are combined with **AND**. Agent/host scope belongs h
 | **Rule groups** | Up to 50 values from the record's `rule.groups`. |
 | **Rule IDs** | Up to 50 values compared against `rule.id` as text. |
 | **Agents** | Up to 50 agent names (`agent.name`). |
-| **Minimum level** | 0-16. Applied to the numeric `rule.level` on 4.x and through the severity band on 5.0 (below). |
+| **Minimum level** (4.x) / **Minimum severity** (5.0) | On 4.x a number 0-16 compared with `rule.level`. On 5.0 a select (**Any**, **Low and above**, **Medium and above**, **High and above**, **Critical**), stored as the band's lowest level (0, 4, 7, 12) and applied through the severity band (below). |
 | **Minimum asset criticality** | **Any asset**, **Low or higher**, **Medium or higher**, **High or higher** or **Critical or higher**: the lowest criticality (from Settings > Intelligence > Assets) the record's agent must carry. Records whose agent matches no asset entry never meet a floor. |
+| **Enrichment verdict** | Any of `malicious`, `suspicious`, `clean`, `unknown`: the record's worst verdict must be one of them. Every-matching-alert triggers only. See below. |
 
 Each of **Rule groups**, **Rule IDs** and **Agents** has a **Match mode** of **Any of** or **All of**. **Any of** accepts any listed value. **All of** is only available on a **Correlated burst** trigger, where it requires every listed value to occur for the same resolved correlation key within the window; the editor shows **All-of is disabled for per-alert triggers** otherwise, because one immediate record has no co-occurrence window.
 
@@ -58,7 +60,18 @@ A match definition with no restrictions matches every record. The editor shows *
 
 **Asset criticality is stamped at sync time**, so **Minimum asset criticality** only matches records whose agent matched an asset entry when the record was projected. Save the asset entry first, then expect one sync tick before new records carry the stamp.
 
-**Enrichment boundary.** Automation never performs a live enrichment lookup or a Wazuh API call, and no rule condition reads enrichment verdicts. Rules only read fields already on the projected record (including the `asset` object stamped at sync time); evaluating a rule cannot trigger an outbound request, so a slow or failing enrichment source can never stall the automation queue.
+**Enrichment verdict (3.0.1).** The condition compares the record's worst verdict: the stored lookup verdict (`enrichment.worst_verdict`, written by an analyst's lookup or by automatic enrichment) and the native verdicts the record arrived with (`threat.matches[].verdict`), worst first (malicious, suspicious, clean, unknown). A record with no verdict never matches.
+
+- A record that already carries a verdict when it is ingested is evaluated then, like any other rule.
+- A record without one is skipped at ingestion. When a lookup later stores a verdict, the record is put back into the automation queue for the rules that carry this condition, and only those, within a few seconds.
+- Each rule acts on a record at most once across both moments. A verdict that changes later (clean, then malicious after a refresh) queues the record again, but a rule that already evaluated it does not act a second time.
+- Forward-only still applies: a record ingested before the rule took effect is not acted on because it was enriched afterwards. Use **Run on existing records** for those.
+- Priority, **Stop** and conflict policy apply among the verdict rules of that re-evaluation, not against the rules that ran when the record was first ingested.
+- **Correlated burst** triggers do not support the condition (the server answers *The enrichment verdict condition is only supported by every-matching-alert triggers.*): a burst counts records inside an event-time window, and verdicts arrive later.
+- With automatic enrichment off, the editor warns **Automatic enrichment is off**: only records an analyst looks up by hand, or that arrive with a native verdict, can match.
+- Preview counts only records that carry one of the chosen verdicts now (**Only stored verdicts are counted**); records nobody has looked up yet are not in the number.
+
+**Enrichment boundary.** Evaluating a rule never performs an enrichment lookup or a Wazuh API call. Rules only read fields already on the projected record (including the `asset` object stamped at sync time and a verdict stored earlier), so a slow or failing enrichment source can never stall the automation queue. Lookups are run by analysts or by the separate automatic enrichment job ([[Enrichment]]).
 
 #### Match values on Wazuh 5.0 and Wazuh 4.x
 
@@ -68,10 +81,10 @@ The fields are the same on both lines, but the values are not, so a rule written
 |---|---|---|
 | **Rule groups** | the finding's `wazuh.rule.tags`, projected into `rule.groups`: `attack.t1110`, `attack.t1548`, `wazuh-generic-1`, `wazuh-fim`, ... | classic decoder groups: `authentication_failed`, `sshd`, `sudo`, `syscheck`, `pam`, ... |
 | **Rule IDs** | UUIDs from `wazuh.rule.id` (or `wazuh.rule.sigma_id`), e.g. `8784f095-729a-5912-9315-119722b444ed` | numeric, e.g. `5710`, `5503`, `80792`, `550` |
-| **Minimum level** | `rule.level` is null; the floor is applied through the band of the record's `severity_label` (0-3 low, 4-6 medium, 7-11 high, 12+ critical) | the numeric `rule.level` 0-16 on the record |
+| **Minimum level** / **Minimum severity** | `rule.level` is null; the floor is applied through the band of the record's `severity_label` (0-3 low, 4-6 medium, 7-11 high, 12+ critical) | the numeric `rule.level` 0-16 on the record |
 | **Agents** | `wazuh.agent.name` (falling back to `agent.name` or the host name) | `agent.name` |
 
-**On Wazuh 5.0**, **Minimum level** `7` means High and Critical findings; `4` means Medium and above. Any floor, including `0`, excludes `informational` findings, because that label has no numeric range. If a rule must see informational findings, leave **Minimum level** empty. The source-side floor `wazuh_alert_manager.sync.minSeverityLabel` (yml) can keep low labels out of the queue altogether; see [[Installation]].
+**On Wazuh 5.0** the editor shows **Minimum severity** instead of a number (since 3.0.1), because findings carry no numeric level. **High and above** (stored as level `7`) means High and Critical findings; **Medium and above** (`4`) means Medium and above. Any floor, including **Low and above** (`0`), excludes `informational` findings, because that label has no numeric range. If a rule must see informational findings, choose **Any**. The source-side floor `wazuh_alert_manager.sync.minSeverityLabel` (yml) can keep low labels out of the queue altogether; see [[Installation]].
 
 **On Wazuh 4.x**, **Minimum level** compares the numeric `rule.level` directly. The source-side floor is `wazuh_alert_manager.sync.minRuleLevel`; each floor key is ignored by the other line's build.
 
@@ -232,9 +245,31 @@ Concurrent edits are detected: if the rule changed on the server since you opene
 
 ## Forward-only semantics
 
-Creating, editing, or enabling a rule does not scan or mutate records already ingested by the plugin. There is no replay or backfill control.
+Creating, editing, or enabling a rule does not scan or mutate records already ingested by the plugin. Two things evaluate a record again, both explicit: **Run on existing records** (below), which someone with `rules.manage` starts for one rule, and the enrichment verdict condition, which re-evaluates a record once when its verdict is stored.
 
 Only records new to the operational store are admitted to the automation queue; records revisited by the sync overlap window are never re-admitted. A genuinely new late-arriving record is evaluated even when its event timestamp is old. At admission the enabled ruleset is snapshotted, and only records that match at least one enabled rule's Match (and its entity expression, when present) become queue candidates. Queued work that completes after a pause, outage, or restart is delayed completion of that original ingestion-time event using the captured snapshot, not retroactive evaluation.
+
+## Run on existing records
+
+The play icon in the **Manage** column of an enabled rule opens **Run "<name>" on existing records**. It evaluates that one rule revision over records already in the queue and acts on the ones that match, through the same executor as live records: the same actions, history and audit entries, case routing, notifications, `maxActionsPerRun` / `maxCasesPerRun` and rate limit.
+
+1. Choose **Records from**: last hour, 6 hours, 24 hours or 7 days (event time). The dialog shows what the rule's last preview matched as an estimate.
+2. Click **Run on existing records**. The run is queued and the dialog shows progress: matched and queued, processed, acted on, skipped, failed.
+3. When it reads **Last run finished**, the counts are final. Closing the dialog does not stop the run; reopen it to see the last run.
+
+Preconditions (the action is disabled, or the dialog says why): the **Manage automation rules** capability (`rules.manage`); the rule is **enabled**; and the rule's current definition has a successful preview. The preview that enabling consumed counts while the definition is unchanged; a rule edited while enabled must be previewed again (*Preview the current rule definition first.*). One run per rule at a time.
+
+What a run does and does not do:
+
+- **Never twice.** A record the rule has already evaluated, live or in an earlier run, is not acted on again. Repeating a run, or running while live records arrive, is safe.
+- **Only this rule.** Other rules' priority, **Stop** and conflict policy are not replayed; they applied when the record was first ingested.
+- **Event time for bursts.** Burst windows, cooldown and re-arm are evaluated in event time against the same trigger state live processing uses, oldest record first. A window that already fired live does not fire again.
+- **Current state for preconditions.** Allowed statuses and assignment are checked against the record as it is now, so an analyst's later edit wins.
+- **Rate limit is shared and wall-clock.** A record the limit refuses during the run is skipped, as live.
+- **Bounded.** At most 2,000 matching records per run (5,000 through the API), oldest first. A window with more reports **truncated**; run a shorter window for the rest. Records enter the queue 200 at a time and only while the queue has room, so live automation is not held up; a paused queue pauses the run.
+- **Tied to the revision.** If the rule is edited, disabled or deleted during a run, records already queued finish under the requested revision and the rest are not evaluated; the run ends as stopped early.
+
+API: `POST /api/wazuh_alert_manager/rules/{id}/backfill` with `{ "hours": 1-168, "maxRecords": 1-5000 }` (needs `rules.manage`), and `GET .../rules/{id}/backfill` for the last run. The request and the result are audited on the rule (`rule_backfill_requested`, `rule_backfill_finished`).
 
 ## Worked examples
 
@@ -247,7 +282,7 @@ Each example is shown for both lines. The structure is identical; only the Match
 ```text
 Match
   Rule groups: attack.t1110 (Any of)
-  Minimum level: 7            (High and Critical findings)
+  Minimum severity: High and above   (High and Critical findings)
 
 Trigger: Every matching alert
   Source IP is present
@@ -370,7 +405,7 @@ With **Separate by entity group**, each branch has its own case identity. With *
 - Use **Is present** when existence matters regardless of value; it still separates identities by each observed value under **Separate by entity group**.
 - Prefer **Separate by entity group** unless analysts explicitly want campaign-wide consolidation.
 - Start with conservative action/case caps and inspect preview conflicts and missing-entity counts before activation.
-- Leave **Minimum level** empty on 5.0 when the rule must see `informational` findings.
+- Leave **Minimum severity** on **Any** on 5.0 when the rule must see `informational` findings.
 - Preview answers "what would this definition have done?" It never makes the rule retroactive.
 
 ## Automation runtime, queue and dead letters
@@ -405,7 +440,7 @@ The **Dead-letter queue** table lists **Event**, **Stage**, **Attempts**, **Erro
 - **Retry** (*Return this ingestion-time event to the durable queue with its captured ruleset snapshot.*) re-creates the event in the retry state with zero attempts, using the ruleset snapshot and rule revisions captured at admission, then removes the dead letter. Toast: **Automation event queued for retry**.
 - **Resolve** (*Remove this dead letter without executing it. This is not a replay.*) deletes the dead letter. Toast: **Dead letter resolved**.
 
-Both are idempotent and require `all_access`. For scripting, the routes are `POST /api/wazuh_alert_manager/system/automation/dlq/retry` (`{eventId}`), `POST .../system/automation/dlq/resolve` (`{id}`), `GET .../system/automation/dlq`, `GET .../system/automation/queue` and `GET`/`PUT .../system/automation/queue/settings`.
+Both are idempotent and need the **Operate the automation queue** capability (`automation.operate`), as does saving the queue settings. For scripting, the routes are `POST /api/wazuh_alert_manager/system/automation/dlq/retry` (`{eventId}`), `POST .../system/automation/dlq/resolve` (`{id}`), `GET .../system/automation/dlq`, `GET .../system/automation/queue` and `GET`/`PUT .../system/automation/queue/settings`.
 
 See [[Troubleshooting]] for queue and rule diagnostics and [[Security Model]] for authorization and blast-radius controls.
 
@@ -415,7 +450,7 @@ See [[Troubleshooting]] for queue and rule diagnostics and [[Security Model]] fo
 - **"Last fired" reads "Never" for a rule that matched but acted on nothing.** The executor writes the per-rule execution companion (`matchCount`, `lastFired`, `counters`) only for rules that applied an action in the batch. Confirm such a rule fired from the record's History section (a `correlation-rule rule:<id>` entry), from the case it opened, or from the Notifications outbox for a notify action.
 - **An enabled rule's entity-group edit still needs the rule disabled** (the server answers 409). Every other edit saves as a new revision with the rule left enabled; the preview gate applies to the disabled -> enabled transition only.
 - **Duplicate rule names are accepted.** Two drafts can carry the same name; the list distinguishes them by revision and owner.
-- **Any Minimum level excludes `informational` findings on Wazuh 5.0**, because the label has no numeric band; leave the field empty to include them.
+- **Any Minimum severity floor excludes `informational` findings on Wazuh 5.0**, because the label has no numeric band; choose **Any** to include them.
 - **The Allowed statuses help text overstates the default.** With nothing ticked, **Set status** applies to Open records only.
 - On Wazuh 4.14.11 and 4.14.12 (OpenSearch Dashboards 2.19.7) the dashboard's own `@osd/config-schema` does not enforce bounded-string request checks, so a hand-crafted API request can pass an empty string or a non-string where a `string({ minLength, maxLength })` is declared. The UI never sends such a request; unknown keys, enums, number bounds and array sizes are still rejected, and authorization is unaffected. Worst case is an empty-titled record or a 500 on that one request. Platform bug, not fixed by the plugin; the matching unit assertions are skipped on that target only.
 

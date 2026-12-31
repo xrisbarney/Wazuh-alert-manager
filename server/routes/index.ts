@@ -19,8 +19,13 @@ import { defineSlaRoutes } from './sla';
 import { defineCaseTaskRoutes } from './case_tasks';
 import { defineTaskListRoutes } from './task_lists';
 import { defineNotificationRoutes } from './notifications';
+import { withCapabilityGuard } from './capability_guard';
 
-export function defineRoutes(router: IRouter) {
+export function defineRoutes(baseRouter: IRouter) {
+  // Every POST/PUT/PATCH/DELETE registered below (and the administrative GETs
+  // listed in capability_guard.ts) answers 403 unless the caller holds the
+  // capability the route table names; other GET routes are untouched.
+  const router = withCapabilityGuard(baseRouter);
   router.get(
     {
       path: `${API_ROOT}/example`,

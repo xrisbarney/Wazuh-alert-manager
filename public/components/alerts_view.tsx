@@ -15,8 +15,9 @@ import {
   EuiLoadingContent,
 } from '@elastic/eui';
 import { Alert, AlertStatus, AlertCounts, FilterOptions } from '../../common';
+import type { AlertGroup, AlertGroupBy } from '../../common';
 import { QueueGrid, QueueGridColumn, QueueGridSort, readGridSort } from './queue_grid';
-import { formatAbsolute, formatRelative, severityBand } from '../design';
+import { formatAbsolute, formatRelative, severityBand, shortRuleId } from '../design';
 import { AssetBadge } from './asset_badge';
 import { NativeCaseChip } from './native_case_chip';
 import { AlertsApiService, AlertFilterParams, BulkAlertUpdateResponse, downloadBlob } from '../services/api';
@@ -28,6 +29,8 @@ import { StatusBadge, SeverityBadge, DispositionBadge } from './status_badge';
 import { SlaDue, useNowTicker } from './sla_due';
 import { CloseCaseDialog, CloseOutcome } from './close_case_dialog';
 import { QUEUE_COLUMN_WIDTH, QueueEmptyPrompt, QueueResultSummary, QueueStats } from './queue_chrome';
+import { AlertGroupByControl, AlertGroupList, AlertQueueGroupBy, alertGroupDrillDown, alertGroupTitle, readAlertGroupBy, writeAlertGroupBy } from './alert_group_list';
+import { clearQueueLink, readQueueLink } from '../queue_link';
 
 interface TimeRange {
   from: string;
@@ -174,7 +177,7 @@ export function buildAlertQueueColumns({ caseTitles, now, openAlertById, onOpenC
             {/* The cell truncates and the grid's cell-expand popover is off
                 (`isExpandable: false`), so the full text is the title. */}
             <strong title={v.rule?.description || 'Unknown rule'}>{v.rule?.description || 'Unknown rule'}</strong>
-            {v.rule?.id && <span className="wamTableSecondary">Rule {v.rule.id}</span>}
+            {v.rule?.id && <span className="wamTableSecondary" title={`Rule ${v.rule.id}`}>Rule {shortRuleId(v.rule.id)}</span>}
             {flagged && (
               <EuiToolTip content={`Stored enrichment verdict: ${verdict} (${v.enrichment?.items?.length ?? 0} lookup result(s))`}>
                 <EuiBadge
@@ -356,6 +359,17 @@ export const AlertsView: React.FC<Props> = ({ apiService, onToast, onOpenCase, o
   });
   const [selectedAlert, setSelectedAlert] = useState<Alert | null>(null);
   const [selectedIds, setSelectedIds] = useState<Alert[]>([]);
+  // Group-by mode: remembered beside the grid layout (`wam.alertsGrid.groupBy`).
+  // While it is on, the group list reads the queue; `groupRefresh` tells it
+  // that the records changed (bulk update, auto-refresh).
+  const [groupBy, setGroupByState] = useState<AlertQueueGroupBy>(() => readAlertGroupBy(ALERT_GRID_STORAGE_KEY));
+  const [groupRefresh, setGroupRefresh] = useState(0);
+  const [groupsLoading, setGroupsLoading] = useState(false);
+  const groupByRef = useRef(groupBy);
+  groupByRef.current = groupBy;
+  // Latest `resolveCaseTitles`, so the group page fetch keeps one identity
+  // while case titles resolve.
+  const resolveCaseTitlesRef = useRef<(hits: Alert[]) => void>(() => undefined);
   const [showCreateCase, setShowCreateCase] = useState(false);
   // A close (single from the flyout, or bulk from the selection) first asks
   // for the disposition (step 2.4); the request is kept until the dialog answers.
@@ -372,17 +386,30 @@ export const AlertsView: React.FC<Props> = ({ apiService, onToast, onOpenCase, o
   // which only advances on an explicit commit. This is the single query trigger.
   const [queryVersion, setQueryVersion] = useState(0);
 
+  // Deep link from Reporting (`?q=<lucene>`, optional `?from=&to=`): read
+  // once to seed the query box and time range, then dropped from the address
+  // bar so a later remount starts from the defaults again.
+  const [queueLink] = useState(() => readQueueLink(window.location.search));
+  useEffect(() => {
+    clearQueueLink();
+  }, []);
+
   const [filters, setFilters] = useState<AlertFilterState>({
     // Default to the active work queue - open + in progress - so the analyst
-    // lands on what needs attention, not a wall of closed noise.
-    statuses: ['open', 'in_progress'],
+    // lands on what needs attention, not a wall of closed noise. A deep link
+    // counts every status, so it opens on all three.
+    statuses: queueLink.q ? ['open', 'in_progress', 'closed'] : ['open', 'in_progress'],
     ruleIds: [],
     agentNames: [],
     alertTypes: [],
     assignedTo: [],
-    q: '',
+    q: queueLink.q || '',
   });
-  const [timeRange, setTimeRange] = useState<TimeRange>({ from: 'now-24h', to: 'now', mode: 'relative' });
+  const [timeRange, setTimeRange] = useState<TimeRange>(
+    queueLink.from && queueLink.to
+      ? { from: queueLink.from, to: queueLink.to, mode: queueLink.from.startsWith('now') || queueLink.to.startsWith('now') ? 'relative' : 'absolute' }
+      : { from: 'now-24h', to: 'now', mode: 'relative' }
+  );
   const appliedFilters = useRef(filters);
   const appliedTimeRange = useRef(timeRange);
   const alertsRequestGeneration = useRef(0);
@@ -400,6 +427,7 @@ export const AlertsView: React.FC<Props> = ({ apiService, onToast, onOpenCase, o
       statuses: appliedFilters.current.statuses,
       levelMin: appliedFilters.current.levelMin,
       levelMax: appliedFilters.current.levelMax,
+      severities: appliedFilters.current.severities,
       ruleIds: appliedFilters.current.ruleIds,
       agentNames: appliedFilters.current.agentNames,
       alertTypes: appliedFilters.current.alertTypes,
@@ -430,6 +458,11 @@ export const AlertsView: React.FC<Props> = ({ apiService, onToast, onOpenCase, o
   }, [buildFilterParams]);
 
   const fetchAlerts = useCallback(async () => {
+    // Grouped: the group list owns the records, so a refresh is passed on to it.
+    if (groupByRef.current !== 'none') {
+      setGroupRefresh((value) => value + 1);
+      return;
+    }
     const generation = ++alertsRequestGeneration.current;
     try {
       setLoading(true);
@@ -474,6 +507,8 @@ export const AlertsView: React.FC<Props> = ({ apiService, onToast, onOpenCase, o
     [caseTitles, apiService]
   );
 
+  resolveCaseTitlesRef.current = resolveCaseTitles;
+
   const fetchFilterOptions = useCallback(async () => {
     try {
       const res = await apiService.fetchFilterOptions();
@@ -498,9 +533,11 @@ export const AlertsView: React.FC<Props> = ({ apiService, onToast, onOpenCase, o
   // always refetches even when the page was already 0.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
-    fetchAlerts();
+    // Grouped mode reads through the group list, which follows `queryVersion`
+    // and the sort itself; only the count tiles are fetched here.
+    if (groupBy === 'none') fetchAlerts();
     fetchCounts();
-  }, [pageIndex, pageSize, sort.columnId, sort.direction, queryVersion]);
+  }, [pageIndex, pageSize, sort.columnId, sort.direction, queryVersion, groupBy === 'none']);
 
   useEffect(() => {
     if (!autoRefreshEnabled) return;
@@ -535,6 +572,48 @@ export const AlertsView: React.FC<Props> = ({ apiService, onToast, onOpenCase, o
     clearSelection();
     setPageIndex(0);
     setQueryVersion((v) => v + 1);
+  };
+
+  const changeGroupBy = (next: AlertQueueGroupBy) => {
+    if (next === groupBy) return;
+    // The selection was taken from the rows of the other mode.
+    clearSelection();
+    setPageIndex(0);
+    setGroupByState(next);
+    writeAlertGroupBy(ALERT_GRID_STORAGE_KEY, next);
+  };
+
+  // One page of a group's records: the list route with the applied filters
+  // plus the group's key, in the queue's sort.
+  const fetchGroupPage = useCallback(
+    async (group: AlertGroup, page: { from: number; size: number }) => {
+      const grouping = groupByRef.current;
+      if (grouping === 'none') return { hits: [], total: 0 };
+      const res: any = await apiService.fetchAlerts(
+        { ...buildFilterParams(), groupBy: grouping, ...(group.missing ? { groupMissing: true } : { groupKey: group.key }) },
+        { from: page.from, size: page.size, sortField: alertSortFieldOf(sort.columnId), sortDirection: sort.direction }
+      );
+      const hits: Alert[] = res?.hits?.hits || [];
+      resolveCaseTitlesRef.current(hits);
+      return { hits, total: res?.hits?.total?.value || 0 };
+    },
+    [apiService, buildFilterParams, sort.columnId, sort.direction]
+  );
+
+  // Quick drill-down from a group row: the group becomes a normal filter and
+  // the queue returns to the flat list.
+  const drillIntoGroup = (group: AlertGroup) => {
+    if (groupBy === 'none') return;
+    const next = alertGroupDrillDown(groupBy as AlertGroupBy, group, filters, terms.wazuhMajor === 5);
+    setFilters(next);
+    appliedFilters.current = next;
+    appliedTimeRange.current = timeRange;
+    clearSelection();
+    setPageIndex(0);
+    setGroupByState('none');
+    writeAlertGroupBy(ALERT_GRID_STORAGE_KEY, 'none');
+    setQueryVersion((version) => version + 1);
+    onToast('Filtered to group', 'success', alertGroupTitle(groupBy as AlertGroupBy, group).primary);
   };
 
   // CSV of the applied filters (what the queue shows), capped server-side.
@@ -819,6 +898,9 @@ export const AlertsView: React.FC<Props> = ({ apiService, onToast, onOpenCase, o
         <EuiFlexItem grow={false}>
           <EuiFlexGroup gutterSize="s" responsive={false} alignItems="center">
             <EuiFlexItem grow={false}>
+              <AlertGroupByControl value={groupBy} onChange={changeGroupBy} />
+            </EuiFlexItem>
+            <EuiFlexItem grow={false}>
               <EuiButtonEmpty className="wamSummaryToggle" size="xs" iconType={summaryExpanded ? 'arrowUp' : 'arrowDown'} onClick={toggleSummary} aria-expanded={summaryExpanded}>
                 {summaryExpanded ? 'Hide summary' : 'Show summary'}
               </EuiButtonEmpty>
@@ -873,7 +955,7 @@ export const AlertsView: React.FC<Props> = ({ apiService, onToast, onOpenCase, o
         }}
         filterOptions={filterOptions}
         onApply={applyFilters}
-        loading={loading || loadingCounts}
+        loading={(groupBy === 'none' ? loading : groupsLoading) || loadingCounts}
         autoRefreshEnabled={autoRefreshEnabled}
         onToggleAutoRefresh={() => setAutoRefreshEnabled((v) => !v)}
       />
@@ -891,7 +973,31 @@ export const AlertsView: React.FC<Props> = ({ apiService, onToast, onOpenCase, o
         busy={bulkBusy}
       />
 
-      {alerts.length === 0 ? (
+      {groupBy !== 'none' ? (
+        // Keyed by the dimension: groups, expanded rows and loading state of
+        // one grouping never leak into the next.
+        <AlertGroupList
+          key={groupBy}
+          apiService={apiService}
+          groupBy={groupBy}
+          storageKey={ALERT_GRID_STORAGE_KEY}
+          getFilterParams={buildFilterParams}
+          refreshKey={`${queryVersion}:${groupRefresh}`}
+          fetchGroupPage={fetchGroupPage}
+          columns={columns}
+          gridSort={sort}
+          onGridSort={onSortChange}
+          onGridReset={onGridReset}
+          selected={selectedIds}
+          onSelectionChange={setSelectedIds}
+          onOpenAlert={openAlertRow}
+          rowClassName={alertRowClass}
+          rowLabel={alertRowLabel}
+          onDrillDown={drillIntoGroup}
+          onToast={onToast}
+          onLoadingChange={setGroupsLoading}
+        />
+      ) : alerts.length === 0 ? (
         // An in-flight first fetch must read as loading, not as an empty page.
         loading ? (
           <EuiLoadingContent lines={5} data-test-subj="wamAlertQueueLoading" />

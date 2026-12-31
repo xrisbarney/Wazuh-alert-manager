@@ -3,6 +3,7 @@ import { EuiTextArea, EuiButton, EuiButtonEmpty, EuiSpacer, EuiLoadingSpinner, E
 import { Comment } from '../../common';
 import { AlertsApiService } from '../services/api';
 import { formatAbsolute } from '../design';
+import { READ_ONLY_LABEL, usePermissions } from '../permissions';
 
 interface Props {
   apiService: AlertsApiService;
@@ -26,6 +27,8 @@ export const CommentsThread: React.FC<Props> = ({ apiService, target, onError, o
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
+  const permissions = usePermissions();
+  const readOnly = !permissions.can('comments.write');
 
   const load = useCallback(async () => {
     try {
@@ -113,23 +116,31 @@ export const CommentsThread: React.FC<Props> = ({ apiService, target, onError, o
         </>
       )}
       <EuiSpacer size="m" />
-      <EuiTextArea
-        fullWidth
-        compressed
-        placeholder="Add a comment..."
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        rows={3}
-        aria-label="New comment"
-      />
-      <EuiSpacer size="s" />
-      <EuiFlexGroup justifyContent="flexEnd" gutterSize="s" responsive={false}>
-        <EuiFlexItem grow={false}>
-          <EuiButton size="s" onClick={submit} isLoading={submitting} isDisabled={!draft.trim()}>
-            Add comment
-          </EuiButton>
-        </EuiFlexItem>
-      </EuiFlexGroup>
+      {readOnly ? (
+        <EuiText size="xs" color="subdued" data-test-subj="wamCommentsReadOnly">
+          {permissions.readOnly ? `${READ_ONLY_LABEL}: you` : 'You'} can read comments but not add them{permissions.readOnly ? '' : ' (your role lacks the "Write comments" capability)'}.
+        </EuiText>
+      ) : (
+        <>
+          <EuiTextArea
+            fullWidth
+            compressed
+            placeholder="Add a comment..."
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            rows={3}
+            aria-label="New comment"
+          />
+          <EuiSpacer size="s" />
+          <EuiFlexGroup justifyContent="flexEnd" gutterSize="s" responsive={false}>
+            <EuiFlexItem grow={false}>
+              <EuiButton size="s" onClick={submit} isLoading={submitting} isDisabled={!draft.trim()}>
+                Add comment
+              </EuiButton>
+            </EuiFlexItem>
+          </EuiFlexGroup>
+        </>
+      )}
     </div>
   );
 };

@@ -12,8 +12,14 @@ import {
   ASSET_CRITICALITIES,
   DISPOSITIONS,
   RULE_NOTIFY_MAX_CHANNELS,
+  ENRICHMENT_VERDICTS,
+  RULE_BACKFILL_MAX_HOURS,
+  RULE_BACKFILL_MAX_RECORDS,
+  RULE_BACKFILL_MIN_HOURS,
   correlationRuleExecutionId,
 } from '../../common';
+import type { RuleBackfillPrecondition, RuleBackfillStatusResponse } from '../../common';
+import { readRuleBackfill, requestRuleBackfill } from '../lib/automation_backfill';
 import { getCurrentUsername } from '../lib/opensearch';
 import { requirePluginAdmin } from '../lib/authorization';
 import { appendActivity, appendActivityOnce, reportActivityFailure } from '../lib/activity';
@@ -22,7 +28,7 @@ import { loadNotificationSettings } from '../lib/notifications/settings';
 import { runAutomationPreview } from '../lib/automation_preview';
 
 const modeSchema = schema.maybe(schema.oneOf([schema.literal('any'), schema.literal('all')]));
-const matchSchema = schema.object({
+export const matchSchema = schema.object({
   ruleGroups: schema.maybe(schema.arrayOf(schema.string(), { maxSize: 50 })),
   ruleGroupsMode: modeSchema,
   ruleIds: schema.maybe(schema.arrayOf(schema.string(), { maxSize: 50 })),
@@ -32,6 +38,10 @@ const matchSchema = schema.object({
   minLevel: schema.maybe(schema.number({ min: 0, max: 16 })),
   /** Alert `asset.criticality` floor (step 6.4a). */
   minAssetCriticality: schema.maybe(schema.nullable(schema.oneOf(ASSET_CRITICALITIES.map((value) => schema.literal(value)) as any))),
+  /** Stored or native enrichment verdict the record must carry (v3.1). */
+  enrichmentVerdicts: schema.maybe(
+    schema.nullable(schema.arrayOf(schema.oneOf(ENRICHMENT_VERDICTS.map((value) => schema.literal(value)) as any), { maxSize: ENRICHMENT_VERDICTS.length }))
+  ),
 });
 const entitySchema = schema.oneOf(CORRELATION_ENTITIES.map((value) => schema.literal(value)) as any);
 const predicateSchema = schema.object({
@@ -433,16 +443,24 @@ export async function repairRuleOperation(client: any, hit: any, observer: any =
 async function ensureLegacyRevision(client: any, ruleId: string, rule: any, user: string) {
   if (rule.pending_operation) return;
   const revision = Number(rule.revision || 1);
-  await createRevisionOnce(
-    client,
-    buildPendingOperation(
-      ruleId,
-      { ...rule, revision: Number(rule.revision || 1), updated_at: rule.updated_at || rule.created_at },
-      rule.created_by || user,
-      revision === 1 ? 'create' : 'update',
-      { action: 'legacy_rule_revision_synthesized' }
-    ).revision
-  );
+  try {
+    await createRevisionOnce(
+      client,
+      buildPendingOperation(
+        ruleId,
+        { ...rule, revision: Number(rule.revision || 1), updated_at: rule.updated_at || rule.created_at },
+        rule.created_by || user,
+        revision === 1 ? 'create' : 'update',
+        { action: 'legacy_rule_revision_synthesized' }
+      ).revision
+    );
+  } catch (error: any) {
+    // The rule list and detail are GET routes, also open to a viewer whose
+    // indexer role (wazuh_alert_manager_readonly) cannot write: the synthesis
+    // then waits for the next caller who can. A mutating route still fails on
+    // its own write.
+    if ((error?.meta?.statusCode || error?.statusCode) !== 403) throw error;
+  }
 }
 
 // Preview events are observational rather than part of a primary rule commit.
@@ -506,7 +524,127 @@ export async function requireCurrentPreview(
   }
 }
 
+/**
+ * Whether a rule may be run on existing records, and the estimate its last
+ * preview gives. A run acts on real records, so it asks for what enabling
+ * asks for: the rule is enabled and its CURRENT definition has a successful
+ * preview. Enabling consumes the approval of the revision before it, so that
+ * approval counts when the definition (fingerprint, which ignores `enabled`)
+ * is unchanged; a rule edited while enabled must be previewed again.
+ */
+export async function ruleBackfillPrecondition(
+  client: any,
+  ruleId: string,
+  rule: any
+): Promise<{ precondition: RuleBackfillPrecondition; previewEstimate: RuleBackfillStatusResponse['previewEstimate'] }> {
+  if (!rule?.enabled) {
+    return { precondition: { allowed: false, reason: 'Enable the rule first. A disabled rule acts on nothing.' }, previewEstimate: null };
+  }
+  const revision = Number(rule.revision || 1);
+  const fingerprint = ruleDefinitionFingerprint(rule);
+  for (const candidate of [revision, revision - 1]) {
+    if (candidate < 1) continue;
+    let source: any;
+    try {
+      const result: any = await client.get({ index: META_INDEX, id: previewApprovalId(ruleId, candidate) });
+      source = result?.body?._source;
+    } catch (error: any) {
+      const status = error?.meta?.statusCode || error?.statusCode;
+      if (status !== 404) throw error;
+    }
+    if (
+      source?.status === 'success' &&
+      source?.rule_id === ruleId &&
+      Number(source?.revision) === candidate &&
+      source?.fingerprint === fingerprint &&
+      source?.token === previewToken(ruleId, candidate, fingerprint)
+    ) {
+      const result = source.result || {};
+      return {
+        precondition: { allowed: true, reason: null },
+        previewEstimate: typeof result.matchingAlerts === 'number'
+          ? { matchingAlerts: result.matchingAlerts, lookbackHours: Number(result.lookbackHours || 0), truncated: result.truncated === true }
+          : null,
+      };
+    }
+  }
+  return {
+    precondition: { allowed: false, reason: 'Preview the current rule definition first.' },
+    previewEstimate: null,
+  };
+}
+
 export function defineRuleRoutes(router: IRouter) {
+  // Run on existing records (v3.1): the last run of a rule, whether a new one
+  // may start, and the estimate of the rule's last preview.
+  router.get(
+    { path: `${API_ROOT}/rules/{id}/backfill`, validate: { params: schema.object({ id: schema.string({ minLength: 1, maxLength: 256 }) }) } },
+    async (context, request, response) => {
+      const client = context.core.opensearch.client.asCurrentUser;
+      const { id } = request.params as any;
+      if (isInternalRuleId(id)) return response.notFound({ body: { message: 'Rule not found.' } });
+      try {
+        const currentResult: any = await client.get({ index: RULES_INDEX, id });
+        const current = currentResult?.body?._source;
+        if (current?.document_type || current?.deleted_at) return response.notFound({ body: { message: 'Rule not found.' } });
+        const [run, gate] = await Promise.all([readRuleBackfill(client, id), ruleBackfillPrecondition(client, id, current)]);
+        const body: RuleBackfillStatusResponse = { run, ...gate };
+        return response.ok({ body });
+      } catch (e: any) {
+        const statusCode = e?.statusCode || e?.meta?.statusCode || 500;
+        if (statusCode === 404) return response.notFound({ body: { message: 'Rule not found.' } });
+        return response.customError({ statusCode, body: { message: e.message } });
+      }
+    }
+  );
+
+  // Queues the run; the lease-held re-admission driver executes it through
+  // the ordinary automation worker. Administrators only.
+  router.post(
+    {
+      path: `${API_ROOT}/rules/{id}/backfill`,
+      validate: {
+        params: schema.object({ id: schema.string({ minLength: 1, maxLength: 256 }) }),
+        body: schema.object({
+          hours: schema.number({ min: RULE_BACKFILL_MIN_HOURS, max: RULE_BACKFILL_MAX_HOURS }),
+          maxRecords: schema.maybe(schema.number({ min: 1, max: RULE_BACKFILL_MAX_RECORDS })),
+        }),
+      },
+    },
+    async (context, request, response) => {
+      try {
+        await requirePluginAdmin(context, request);
+      } catch (e: any) {
+        return response.forbidden({ body: { message: e.message } });
+      }
+      const client = context.core.opensearch.client.asCurrentUser;
+      const { id } = request.params as any;
+      const { hours, maxRecords } = request.body as any;
+      if (isInternalRuleId(id)) return response.notFound({ body: { message: 'Rule not found.' } });
+      try {
+        const user = await getCurrentUsername(context, request);
+        const currentResult: any = await client.get({ index: RULES_INDEX, id });
+        const current = currentResult?.body?._source;
+        if (current?.document_type || current?.deleted_at) return response.notFound({ body: { message: 'Rule not found.' } });
+        if (current?.pending_operation) {
+          return response.customError({ statusCode: 503, body: { message: 'Rule persistence repair is pending; retry the request.' } });
+        }
+        const gate = await ruleBackfillPrecondition(client, id, current);
+        if (!gate.precondition.allowed) {
+          return response.customError({ statusCode: 409, body: { message: gate.precondition.reason || 'The rule cannot be run on existing records.' } });
+        }
+        const run = await requestRuleBackfill(client, { ruleHit: { _id: id, _source: current }, hours, maxRecords, user });
+        const body: RuleBackfillStatusResponse = { run, ...gate };
+        return response.ok({ body });
+      } catch (e: any) {
+        const statusCode = e?.statusCode || e?.meta?.statusCode || 500;
+        if (statusCode === 400) return response.badRequest({ body: { message: e.message } });
+        if (statusCode === 404) return response.notFound({ body: { message: 'Rule not found.' } });
+        return response.customError({ statusCode, body: { message: e.message } });
+      }
+    }
+  );
+
   router.get(
     {
       path: `${API_ROOT}/rules`,

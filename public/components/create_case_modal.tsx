@@ -17,6 +17,7 @@ import { CaseSeverity, TaskList } from '../../common';
 import { CASE_SEVERITY_OPTIONS } from './status_badge';
 import { AssigneePicker } from './assignee_picker';
 import { AlertsApiService } from '../services/api';
+import { missingCapabilityHelp, usePermissions } from '../permissions';
 
 export interface CreateCasePayload {
   title: string;
@@ -55,6 +56,8 @@ export const CreateCaseModal: React.FC<Props> = ({ apiService, alertCount, onClo
   const [assignedTo, setAssignedTo] = useState<string | null>(null);
   const [taskListId, setTaskListId] = useState<string | null>(null);
   const [taskLists, setTaskLists] = useState<TaskListLoad>({ state: 'loading' });
+  // Starting a case from a task list adds tasks, which is its own capability.
+  const canAddTasks = usePermissions().can('cases.tasks');
 
   // Enabled task lists are loaded once per open; a failure only disables the picker.
   useEffect(() => {
@@ -105,13 +108,13 @@ export const CreateCaseModal: React.FC<Props> = ({ apiService, alertCount, onClo
         <EuiFormRow label="Assign to" fullWidth>
           <AssigneePicker apiService={apiService} value={assignedTo} onChange={setAssignedTo} fullWidth compressed={false} />
         </EuiFormRow>
-        <EuiFormRow label="Task list" fullWidth helpText={taskListHelpText(taskLists, taskListId)}>
+        <EuiFormRow label="Task list" fullWidth helpText={canAddTasks ? taskListHelpText(taskLists, taskListId) : missingCapabilityHelp('cases.tasks')}>
           <EuiSelect
             fullWidth
             data-test-subj="wamCreateCaseTaskList"
             options={options}
             value={taskListId || ''}
-            disabled={taskLists.state !== 'ready' || !taskLists.taskLists.length}
+            disabled={!canAddTasks || taskLists.state !== 'ready' || !taskLists.taskLists.length}
             isLoading={taskLists.state === 'loading'}
             onChange={(e) => setTaskListId(e.target.value || null)}
           />

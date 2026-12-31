@@ -4,6 +4,7 @@ import {
   ASSET_CRITICALITIES,
   CASE_SEVERITIES,
   DISPOSITIONS,
+  ENRICHMENT_VERDICTS,
   NOTIFICATION_CHANNEL_ID_PATTERN,
   RULE_NOTIFY_MAX_CHANNELS,
 } from '../../common';
@@ -129,6 +130,11 @@ export function normalizeRule(input: any): any {
   const match = input.match || {};
   const preconditions = input.preconditions || {};
   const safety = input.safety || {};
+  // Enrichment verdicts (v3.1): trimmed and de-duplicated like the other
+  // lists. The key is only written when the list is non-empty, so a rule
+  // without the condition keeps the fingerprint it had before the field
+  // existed (stored preview approvals stay valid).
+  const enrichmentVerdicts = cleanArray(match.enrichmentVerdicts);
 
   return {
     ...canonical,
@@ -146,6 +152,7 @@ export function normalizeRule(input: any): any {
       agentNamesMode: match.agentNamesMode || 'any',
       ...(match.minLevel == null ? {} : { minLevel: match.minLevel }),
       ...(match.minAssetCriticality == null ? {} : { minAssetCriticality: match.minAssetCriticality }),
+      ...(enrichmentVerdicts ? { enrichmentVerdicts } : {}),
     },
     trigger,
     actions: {
@@ -261,7 +268,17 @@ export function normalizeAndValidateRule(input: any): RuleValidationResult {
   if (match.minAssetCriticality != null && !isAssetCriticality(match.minAssetCriticality)) {
     errors.push(`Minimum asset criticality must be one of ${ASSET_CRITICALITIES.join(', ')}.`);
   }
+  if (match.enrichmentVerdicts?.length) {
+    const unknown = match.enrichmentVerdicts.filter((verdict: string) => !(ENRICHMENT_VERDICTS as readonly string[]).includes(verdict));
+    if (unknown.length) errors.push(`Enrichment verdicts must be any of ${ENRICHMENT_VERDICTS.join(', ')}.`);
+    // A burst counts records inside an event-time window, but a verdict
+    // arrives after the record (a lookup, minutes or days later), so the
+    // window would be counted over a moving set. v1 keeps the condition to
+    // per-alert triggers, where "evaluate once, when the verdict exists" is exact.
+    if (trigger.type === 'burst') errors.push('The enrichment verdict condition is only supported by every-matching-alert triggers.');
+  }
   const hasMatch = !!(
+    match.enrichmentVerdicts?.length ||
     match.ruleGroups?.length ||
     match.ruleIds?.length ||
     match.agentNames?.length ||

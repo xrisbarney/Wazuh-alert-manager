@@ -403,13 +403,17 @@ async function writeDlq(
   attempts = 0,
   rulesetSnapshot = 'rules-v1',
   revisions: Array<{ id: string; revision: number }> = [],
-  admissionCutoff?: string
+  admissionCutoff?: string,
+  // A re-admitted record's queue event id is not its alert id; the worker
+  // passes the claimed ids so a dead letter retries the event it came from.
+  eventIds?: string[]
 ) {
   if (!events.length) return;
   const failedAt = new Date().toISOString();
   const body: any[] = [];
-  for (const event of events) {
-    const eventId = automationEventId(event.alert_uid);
+  for (let position = 0; position < events.length; position += 1) {
+    const event = events[position];
+    const eventId = eventIds?.[position] || automationEventId(event.alert_uid);
     body.push({ index: { _index: assertManagedWriteTarget(AUTOMATION_DLQ_INDEX), _id: `${stage}:${eventId}` } });
     body.push({
       event_id: eventId,
@@ -686,6 +690,189 @@ export async function enqueueAutomationEvents(client: any, events: AutomationEve
     if (!error.automationRulesOverLimit) error.automationAdmissionUnsafe = true;
     throw error;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Re-admission (v3.1)
+// ---------------------------------------------------------------------------
+
+/**
+ * Why already-projected records re-enter the queue. The scope is part of the
+ * snapshot's rule content, so a re-admission snapshot can never share an id
+ * (and therefore a worker batch) with the live ruleset or another scope.
+ */
+export interface AutomationReadmissionScope {
+  kind: 'backfill' | 'enrichment_verdict';
+  /** Backfill run id; absent for the verdict sweep. */
+  run?: string;
+}
+
+export interface AutomationReadmissionRecord {
+  alertUid: string;
+  /** The stored operational record (`_source`) as read at re-admission. */
+  source: any;
+}
+
+export interface AutomationReadmissionInput {
+  snapshot: AutomationRulesetSnapshot;
+  scope: AutomationReadmissionScope;
+  records: AutomationReadmissionRecord[];
+  /**
+   * Identity of one re-admission, per record. Two re-admissions of a record
+   * under the same identity are the same queue event (the second create is a
+   * 409 and nothing is queued again).
+   */
+  identity: (record: AutomationReadmissionRecord) => string;
+  /** Upper ingestion-time bound the evaluator applies, as for a live admission. */
+  admissionCutoff: string;
+}
+
+export interface AutomationReadmissionResult {
+  /** True when the queue was paused or at its backlog cap: nothing was written, retry later. */
+  blocked: boolean;
+  /** Records that matched at least one rule of the snapshot. */
+  candidates: number;
+  enqueued: number;
+  duplicates: number;
+}
+
+/** Queue event id of a re-admission: never an alert id, so the first-ingestion event is untouched. */
+export function automationReadmissionEventId(identity: string, alertUid: string): string {
+  return `readmit:${crypto.createHash('sha256').update(`${identity}\u0000${alertUid}`).digest('hex').slice(0, 48)}`;
+}
+
+/**
+ * Immutable snapshot of exactly these rules for a re-admission. Same
+ * canonical form and content addressing as the live snapshot; `enabled` is
+ * forced like there, so callers pass only rules they have checked.
+ * `ignoreEffectiveFrom` drops the forward-only lower bound: a backfill is the
+ * one deliberate way to evaluate records ingested before the rule took effect.
+ */
+export function buildReadmissionSnapshot(
+  ruleHits: Array<{ _id: string; _source: any }>,
+  scope: AutomationReadmissionScope,
+  options: { ignoreEffectiveFrom?: boolean } = {}
+): AutomationRulesetSnapshot {
+  const rules = ruleHits.map((hit) => canonicalize({
+    ...snapshotRule(hit),
+    ...(options.ignoreEffectiveFrom ? { effective_from: null } : {}),
+    readmission: scope,
+  })).sort((left: any, right: any) => String(left.id).localeCompare(String(right.id)));
+  const serialized = JSON.stringify(canonicalize(rules));
+  if (Buffer.byteLength(serialized, 'utf8') > AUTOMATION_MAX_RULE_SNAPSHOT_BYTES) {
+    throw new Error(`Automation re-admission snapshot exceeds ${AUTOMATION_MAX_RULE_SNAPSHOT_BYTES} bytes`);
+  }
+  return {
+    id: crypto.createHash('sha256').update(serialized).digest('hex'),
+    rules,
+    revisions: rules.map((rule: any) => ({ id: rule.id, revision: rule.revision })),
+  };
+}
+
+/**
+ * The queue payload of a re-admitted record: the stored record without the
+ * unbounded plugin-owned lists, and with the stored enrichment reduced to the
+ * verdict the rules read. Like a live payload it is admission-time evidence.
+ */
+export function automationReadmissionPayload(record: AutomationReadmissionRecord): AutomationEvent {
+  const { history, automation_action_markers: markers, ai_analysis: analysis, enrichment, ...rest } = record.source || {};
+  return {
+    ...rest,
+    alert_uid: record.alertUid,
+    ...(enrichment && typeof enrichment === 'object'
+      ? { enrichment: { worst_verdict: enrichment.worst_verdict ?? null, updated_at: enrichment.updated_at ?? null } }
+      : {}),
+  };
+}
+
+function ingestedWithin(rule: any, event: AutomationEvent, admissionCutoff: string): boolean {
+  const ingested = Date.parse(String(event.ingested_at || ''));
+  const from = Date.parse(String(rule.effective_from || ''));
+  const cutoff = Date.parse(String(admissionCutoff || ''));
+  if (!Number.isFinite(ingested)) return !Number.isFinite(from) && !Number.isFinite(cutoff);
+  return (!Number.isFinite(from) || ingested >= from) && (!Number.isFinite(cutoff) || ingested <= cutoff);
+}
+
+/**
+ * The shared primitive of the rule backfill and the verdict sweep: put
+ * already-projected records back into the durable queue for a specific,
+ * immutable rule set.
+ *
+ * What makes a repeat harmless:
+ *  - the queue event id is `automationReadmissionEventId(identity, alert)`,
+ *    created with `op_type: create`, so re-admitting under the same identity
+ *    queues nothing;
+ *  - under a different identity (a later run, a changed verdict, an edited
+ *    rule set) the event is new, but the evaluator's per-(rule, entity group,
+ *    alert) trigger marker, the alert's `automation_action_markers`, the
+ *    deterministic case identity and the `notify:<rule>:<alert>:<channel>`
+ *    outbox id are all keyed by rule and alert, not by event or snapshot, and
+ *    are shared with live processing. A (rule, record) pair that was already
+ *    evaluated never acts again, whichever path asks.
+ *
+ * Unlike a live admission nothing is deferred or dead-lettered here: when the
+ * queue is paused or the active backlog has no room, nothing is written and
+ * `blocked` tells the caller to come back, so re-admission can never push
+ * live work over the backlog cap. A bulk item failure throws; the caller
+ * retries the same records and the ids make that safe.
+ */
+export async function readmitAutomationRecords(
+  client: any,
+  input: AutomationReadmissionInput
+): Promise<AutomationReadmissionResult> {
+  const result: AutomationReadmissionResult = { blocked: false, candidates: 0, enqueued: 0, duplicates: 0 };
+  if (!input.records.length || !input.snapshot.rules.length) return result;
+  const rules = normalizeAutomationRules(input.snapshot.rules as any[]);
+  const candidates = input.records.map((record) => {
+    const event = automationReadmissionPayload(record);
+    const eligible = rules.filter((rule) => ingestedWithin(rule, event, input.admissionCutoff));
+    return { record, event, matchingRuleIds: candidateRuleIds(eligible, event) };
+  }).filter((candidate) => candidate.matchingRuleIds.length > 0);
+  result.candidates = candidates.length;
+  if (!candidates.length) return result;
+
+  const [settings, counts] = await Promise.all([loadAutomationSettings(client), queueCounts(client)]);
+  if (settings.paused || counts.active + candidates.length > settings.maxBacklog) {
+    result.blocked = true;
+    return result;
+  }
+  await persistRulesetSnapshot(client, input.snapshot);
+  const now = new Date().toISOString();
+  const body: any[] = [];
+  for (const { record, event, matchingRuleIds } of candidates) {
+    const eventId = automationReadmissionEventId(input.identity(record), record.alertUid);
+    body.push({ create: { _index: assertManagedWriteTarget(AUTOMATION_QUEUE_INDEX), _id: eventId } });
+    body.push({
+      event_id: eventId,
+      alert_uid: record.alertUid,
+      event_timestamp: event['@timestamp'] || event.ingested_at || now,
+      // Rule-affine like a live admission: the rule's rate-limit and trigger
+      // documents stay in one lane.
+      worker_lane: automationWorkerLane(matchingRuleIds.join('|')),
+      ruleset_snapshot: input.snapshot.id,
+      rule_revisions: input.snapshot.revisions || [],
+      admission_cutoff: input.admissionCutoff,
+      // The record already exists in managed storage, so there is no staging step.
+      state: 'pending',
+      enqueued_at: now,
+      available_at: now,
+      attempts: 0,
+      readmission: input.scope,
+      payload: event,
+    });
+  }
+  const items = await executeBulkPairs(client, body);
+  let failed = 0;
+  items.forEach((item: any) => {
+    const operation = item?.create;
+    if (operation?.status >= 200 && operation?.status < 300 && !operation.error) result.enqueued += 1;
+    else if (operation?.status === 409) result.duplicates += 1;
+    else failed += 1;
+  });
+  if (failed || items.length !== candidates.length) {
+    throw new Error(`automation re-admission bulk write failed for ${failed || 'unknown'} item(s)`);
+  }
+  return result;
 }
 
 /** Recover only unfinished, explicitly marked first-ingestion admissions. */
@@ -1248,7 +1435,8 @@ export async function runAutomationWorkerOnce(
         attempts,
         claim.source.ruleset_snapshot,
         claim.source.rule_revisions || [],
-        claim.source.admission_cutoff
+        claim.source.admission_cutoff,
+        [String(claim.source.event_id || claim.id)]
       );
     }
     await updateClaim(client, claim, exhausted
@@ -1343,6 +1531,13 @@ export async function runAutomationWorkerBatchOnce(
   }
   if (!(await heartbeat.stop())) return false;
 
+  // Re-admitted events (backfill, verdict sweep) keep whether the rule acted
+  // on their record, across attempts, so the run's result can count it from
+  // the queue documents. Live events are left as they were.
+  const actedAlertIds = new Set<string>((outcome.actedAlertIds || []).map(String));
+  const actedFlag = (claim: QueueClaim) =>
+    claim.source.readmission && actedAlertIds.has(String(claim.source.alert_uid)) ? { acted: true } : {};
+
   if (outcome.status === 'terminal_success') {
     const completedAt = new Date().toISOString();
     const executionDone = await transitionBatchOwned(
@@ -1360,7 +1555,10 @@ export async function runAutomationWorkerBatchOnce(
       client,
       AUTOMATION_QUEUE_INDEX,
       runnable.map((execution) => ({ id: execution.claim.id, fence: execution.claim.fence, state: 'claimed' })),
-      () => ({ state: 'completed', completed_at: completedAt, holder_id: null, lease_expires_at: null, lease_token: null })
+      (item) => ({
+        state: 'completed', completed_at: completedAt, holder_id: null, lease_expires_at: null, lease_token: null,
+        ...actedFlag(runnable.find((candidate) => candidate.claim.id === item.id)!.claim),
+      })
     );
   }
 
@@ -1381,7 +1579,8 @@ export async function runAutomationWorkerBatchOnce(
       MAX_ATTEMPTS,
       exhausted[0].claim.source.ruleset_snapshot,
       exhausted[0].claim.source.rule_revisions || [],
-      exhausted[0].claim.source.admission_cutoff
+      exhausted[0].claim.source.admission_cutoff,
+      exhausted.map((execution) => String(execution.claim.source.event_id || execution.claim.id))
     );
   }
   await transitionBatchOwned(
@@ -1412,6 +1611,7 @@ export async function runAutomationWorkerBatchOnce(
         lease_expires_at: null,
         lease_token: null,
         last_error: errorDetails(error),
+        ...actedFlag(execution.claim),
       };
     }
   );

@@ -53,12 +53,18 @@ import {
   DISPOSITIONS,
   DISPOSITION_LABELS,
   RULE_NOTIFY_MAX_CHANNELS,
+  ENRICHMENT_VERDICTS,
+  RULE_BACKFILL_WINDOW_HOURS,
 } from '../../common';
+import type { EnrichmentVerdict, RuleBackfillRun, RuleBackfillStatusResponse } from '../../common';
 import { formatRelative, statusLabel } from '../design';
+import { bandFromLevel, representativeLevel } from '../../common/severity';
+import { useTerminology } from '../terminology';
 import { AlertsApiService, AutomationDlqItem, AutomationHealth, AutomationSettings } from '../services/api';
 import { NotifyChannelOption, NotifyChannelsState, RuleNotifyChannels } from './rule_notify_channels';
 import { SettingsPageHeader } from './settings_page';
 import { QueueEmptyPrompt } from './queue_chrome';
+import { capabilityAdminHelp, capabilityGranted } from '../permissions';
 
 interface Props {
   apiService: AlertsApiService;
@@ -73,6 +79,14 @@ const ASSET_CRITICALITY_FLOOR_OPTIONS: Array<{ value: string; text: string }> = 
 ];
 
 type EditorRule = Partial<CorrelationRule>;
+
+const VERDICT_OPTIONS = ENRICHMENT_VERDICTS.map((verdict) => ({ label: verdict }));
+const BACKFILL_WINDOW_OPTIONS = RULE_BACKFILL_WINDOW_HOURS.map((hours) => ({
+  value: String(hours),
+  text: hours === 1 ? 'Last hour' : hours % 24 === 0 && hours > 24 ? `Last ${hours / 24} days` : `Last ${hours} hours`,
+}));
+const BACKFILL_POLL_MS = 3000;
+const backfillActive = (run: RuleBackfillRun | null | undefined) => run?.state === 'queued' || run?.state === 'running';
 
 const STAGES: Array<{ id: Stage; label: string }> = [
   { id: 'basics', label: '1. Basics' },
@@ -100,7 +114,8 @@ const ENTITY_LABEL: Record<string, string> = {
 const ENTITY_OPTIONS = (['srcip', 'dstip', 'srcport', 'dstport', 'user', 'dstuser', 'process', 'hash', 'domain', 'url'] as CorrelationEntity[])
   .map((entity) => ({ value: entity, text: ENTITY_LABEL[entity] }));
 const ADMIN_DOCS = 'https://documentation.wazuh.com/current/user-manual/user-administration/index.html';
-const ADMIN_HELP = 'Your effective Wazuh authorization does not include all_access. OpenSearch Security roles, not SSO/LDAP group names, control automation administration.';
+const ADMIN_HELP = capabilityAdminHelp('rules.manage');
+const OPERATE_HELP = 'The queue and dead-letter controls need the "Operate the automation queue" capability.';
 const MAX_ENTITY_GROUPS = 5;
 const MAX_ENTITY_PREDICATES = 5;
 let nextLocalId = 0;
@@ -219,6 +234,16 @@ const isStaleConflict = (error: any) => isConflict(error) && /stale/i.test(Strin
 const entityGroupsChanged = (current: any, next: any): boolean =>
   JSON.stringify(current?.trigger?.entityExpression?.groups || []) !== JSON.stringify(next?.trigger?.entityExpression?.groups || []);
 
+// Wazuh 5.0 findings carry a severity label, not a rule level. The rule still
+// stores a numeric floor (`match.minLevel`); each option is its band's lowest level.
+const MIN_SEVERITY_OPTIONS = [
+  { value: '', text: 'Any' },
+  { value: '0', text: 'Low and above' },
+  { value: '4', text: 'Medium and above' },
+  { value: '7', text: 'High and above' },
+  { value: '12', text: 'Critical' },
+];
+
 const ModeToggle: React.FC<{
   idPrefix: string;
   value: MatchMode;
@@ -242,9 +267,12 @@ const ModeToggle: React.FC<{
 );
 
 export const RulesView: React.FC<Props> = ({ apiService, onToast }) => {
+  const labelSeverity = useTerminology().wazuhMajor === 5;
   const [rules, setRules] = useState<CorrelationRule[]>([]);
   const [loading, setLoading] = useState(true);
+  // Rule editing needs `rules.manage`; the queue and dead-letter controls need `automation.operate`.
   const [canAdminister, setCanAdminister] = useState(false);
+  const [canOperate, setCanOperate] = useState(false);
   const [capabilitiesLoaded, setCapabilitiesLoaded] = useState(false);
   const [editing, setEditing] = useState<EditorRule | null>(null);
   const [stage, setStage] = useState<Stage>('basics');
@@ -273,6 +301,14 @@ export const RulesView: React.FC<Props> = ({ apiService, onToast }) => {
   const [dlqLoading, setDlqLoading] = useState(false);
   const [mutatingDlq, setMutatingDlq] = useState<string | null>(null);
   const healthGeneration = useRef(0);
+  // Run on existing records (v3.1).
+  const [backfillRule, setBackfillRule] = useState<CorrelationRule | null>(null);
+  const [backfillStatus, setBackfillStatus] = useState<RuleBackfillStatusResponse | null>(null);
+  const [backfillHours, setBackfillHours] = useState<number>(24);
+  const [backfillStarting, setBackfillStarting] = useState(false);
+  const [backfillError, setBackfillError] = useState<string | null>(null);
+  // null = unknown (the settings are readable by administrators only).
+  const [autoEnrichmentEnabled, setAutoEnrichmentEnabled] = useState<boolean | null>(null);
 
   const loadAutomationHealth = useCallback(async () => {
     const generation = ++healthGeneration.current;
@@ -334,13 +370,32 @@ export const RulesView: React.FC<Props> = ({ apiService, onToast }) => {
       .catch(() => setNotifyChannelsState('error'));
     apiService
       .fetchSystemCapabilities()
-      .then((capabilities: any) => setCanAdminister(Boolean(capabilities?.isPluginAdmin)))
-      .catch(() => setCanAdminister(false))
+      .then((capabilities: any) => {
+        setCanAdminister(capabilityGranted(capabilities, 'rules.manage'));
+        setCanOperate(capabilityGranted(capabilities, 'automation.operate'));
+      })
+      .catch(() => {
+        setCanAdminister(false);
+        setCanOperate(false);
+      })
       .then(() => setCapabilitiesLoaded(true));
     loadAutomationHealth();
     loadDlqPage(0);
     return () => { healthGeneration.current += 1; };
   }, [apiService, load, loadAutomationHealth, loadDlqPage]);
+
+  // Whether automatic enrichment is on, read once when a rule under edit
+  // first carries a verdict condition (the Match stage warns when it is off).
+  const editingHasVerdicts = !!editing?.match?.enrichmentVerdicts?.length;
+  useEffect(() => {
+    if (!editingHasVerdicts || !canAdminister || autoEnrichmentEnabled !== null) return;
+    let cancelled = false;
+    apiService
+      .fetchEnrichmentSettings()
+      .then((settings) => { if (!cancelled) setAutoEnrichmentEnabled(settings.auto?.enabled === true); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [apiService, editingHasVerdicts, canAdminister, autoEnrichmentEnabled]);
 
   const retryDlqEvent = async (eventId: string) => {
     try {
@@ -371,7 +426,7 @@ export const RulesView: React.FC<Props> = ({ apiService, onToast }) => {
   };
 
   const saveQueueSettings = async (settings: AutomationSettings) => {
-    if (!canAdminister) return;
+    if (!canOperate) return;
     try {
       setSavingAutomation(true);
       const saved = await apiService.saveAutomationSettings(settings);
@@ -395,7 +450,8 @@ export const RulesView: React.FC<Props> = ({ apiService, onToast }) => {
       !match.ruleIds?.length &&
       !match.agentNames?.length &&
       match.minLevel == null &&
-      match.minAssetCriticality == null
+      match.minAssetCriticality == null &&
+      !match.enrichmentVerdicts?.length
     );
   };
 
@@ -452,6 +508,7 @@ export const RulesView: React.FC<Props> = ({ apiService, onToast }) => {
       if (!Number.isInteger(trigger.cooldown?.durationMinutes) || trigger.cooldown.durationMinutes < 1 || trigger.cooldown.durationMinutes > 10080) errors.push('Burst cooldown must be an integer from 1 to 10,080 minutes.');
       if (!Number.isInteger(trigger.rearm?.quietPeriodMinutes) || trigger.rearm.quietPeriodMinutes < 1 || trigger.rearm.quietPeriodMinutes > 10080) errors.push('Quiet period must be an integer from 1 to 10,080 minutes.');
     }
+    if (trigger.type === 'burst' && rule.match?.enrichmentVerdicts?.length) errors.push('Remove the enrichment verdict condition or use an every-matching-alert trigger.');
     if (isMatchAll(rule) && !rule.safety?.acknowledgeMatchAll) errors.push('Acknowledge that this rule matches every alert.');
     // Step 12.3: the preview gate guards activation only (the server gates the same
     // disabled -> enabled transition); an enabled rule's edit saves as a new revision.
@@ -567,6 +624,63 @@ export const RulesView: React.FC<Props> = ({ apiService, onToast }) => {
     }
     onToast('Rule changed on the server', 'primary', 'The latest version was loaded. Review it before trying again.');
   };
+
+  const openBackfill = (rule: CorrelationRule) => {
+    setBackfillRule(rule);
+    setBackfillStatus(null);
+    setBackfillError(null);
+    setBackfillHours(24);
+  };
+
+  const closeBackfill = () => {
+    setBackfillRule(null);
+    setBackfillStatus(null);
+    setBackfillError(null);
+  };
+
+  const startBackfill = async () => {
+    if (!backfillRule || !canAdminister) return;
+    try {
+      setBackfillStarting(true);
+      setBackfillError(null);
+      setBackfillStatus(await apiService.startRuleBackfill(backfillRule.id, { hours: backfillHours }));
+    } catch (error: any) {
+      setBackfillError(error?.body?.message || error?.message || 'The run could not be started.');
+    } finally {
+      setBackfillStarting(false);
+    }
+  };
+
+  // Load the rule's last run when the dialog opens, then poll while a run is
+  // queued or running; polling stops when it is done or the dialog closes.
+  const backfillRuleId = backfillRule?.id;
+  const backfillRunning = backfillActive(backfillStatus?.run);
+  useEffect(() => {
+    if (!backfillRuleId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const poll = async () => {
+      try {
+        const status = await apiService.fetchRuleBackfill(backfillRuleId);
+        if (cancelled) return;
+        setBackfillStatus(status);
+        // The state change may already have replaced this effect (first load,
+        // or the run just ended); only a still-current effect keeps polling.
+        if (!cancelled && backfillActive(status.run)) timer = setTimeout(poll, BACKFILL_POLL_MS);
+      } catch (error: any) {
+        if (!cancelled) setBackfillError(error?.body?.message || error?.message || 'The run status could not be loaded.');
+      }
+    };
+    if (backfillStatus === null) poll();
+    else if (backfillRunning) timer = setTimeout(poll, BACKFILL_POLL_MS);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+    // `backfillStatus` itself is left out on purpose: the effect restarts when
+    // a run starts or ends, not on every poll result.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiService, backfillRuleId, backfillRunning, backfillStatus === null]);
 
   const openEditor = (rule?: CorrelationRule) => {
     setEditing(rule ? normalizeForEdit(rule) : emptyRule());
@@ -746,9 +860,12 @@ export const RulesView: React.FC<Props> = ({ apiService, onToast }) => {
     { field: 'lastFired', name: 'Last fired', render: (value: string | null, rule: CorrelationRule) => value ? `${formatRelative(value)} · ${Number(rule.matchCount || 0).toLocaleString()} matched` : 'Never' },
     {
       name: 'Manage',
-      width: '84px',
+      width: '116px',
       render: (rule: CorrelationRule) => (
         <EuiFlexGroup gutterSize="xs" responsive={false}>
+          <EuiFlexItem grow={false}>
+            <EuiToolTip content={!canAdminister ? ADMIN_HELP : rule.enabled ? 'Run on existing records…' : 'Enable the rule to run it on existing records'}><span><EuiButtonIcon iconType="play" aria-label={`Run ${rule.name} on existing records`} data-test-subj={`wamRuleBackfill-${rule.id}`} disabled={!canAdminister || !rule.enabled} onClick={() => openBackfill(rule)} /></span></EuiToolTip>
+          </EuiFlexItem>
           <EuiFlexItem grow={false}>
             <EuiToolTip content={canAdminister ? 'Edit rule' : ADMIN_HELP}><span><EuiButtonIcon iconType="pencil" aria-label={`Edit ${rule.name}`} disabled={!canAdminister} onClick={() => openEditor(rule)} /></span></EuiToolTip>
           </EuiFlexItem>
@@ -808,7 +925,7 @@ export const RulesView: React.FC<Props> = ({ apiService, onToast }) => {
             iconType="lock"
             title={capabilitiesLoaded ? 'Automation rules are read only for your role' : 'Checking automation permissions'}
           >
-            {capabilitiesLoaded && <p>{ADMIN_HELP} Rules and runtime state remain visible, but the editor, preview, queue controls, and every mutation are locked. <EuiLink href={ADMIN_DOCS} target="_blank" external>Manage Wazuh users and roles</EuiLink>.</p>}
+            {capabilitiesLoaded && <p>{ADMIN_HELP} Rules and runtime state remain visible, but the editor, preview and every rule change are locked.{canOperate ? '' : ` ${OPERATE_HELP}`} <EuiLink href={ADMIN_DOCS} target="_blank" external>Manage Wazuh users and roles</EuiLink>.</p>}
           </EuiCallOut>
           <EuiSpacer size="m" />
         </>
@@ -840,12 +957,12 @@ export const RulesView: React.FC<Props> = ({ apiService, onToast }) => {
             <EuiFlexGroup gutterSize="m" alignItems="flexEnd" wrap>
               <EuiFlexItem grow={false}>
                 <EuiToolTip content={automationSettings.paused ? 'Resume durable queue processing. This is not a historical replay.' : 'Pause queue processing without disabling individual rules.'}>
-                  <span><EuiSwitch label="Process automation queue" checked={!automationSettings.paused} disabled={!canAdminister || savingAutomation} onChange={() => saveQueueSettings({ ...automationSettings, paused: !automationSettings.paused })} /></span>
+                  <span><EuiSwitch label="Process automation queue" checked={!automationSettings.paused} disabled={!canOperate || savingAutomation} onChange={() => saveQueueSettings({ ...automationSettings, paused: !automationSettings.paused })} /></span>
                 </EuiToolTip>
               </EuiFlexItem>
-              <EuiFlexItem grow={false}><EuiFormRow label="Active backlog cap"><EuiFieldNumber min={1} max={1000000} value={automationSettings.maxBacklog} disabled={!canAdminister} onChange={(event) => setAutomationSettings({ ...automationSettings, maxBacklog: Number(event.target.value) })} /></EuiFormRow></EuiFlexItem>
-              <EuiFlexItem grow={false}><EuiFormRow label="Deferred cap"><EuiFieldNumber min={1} max={5000000} value={automationSettings.maxDeferred} disabled={!canAdminister} onChange={(event) => setAutomationSettings({ ...automationSettings, maxDeferred: Number(event.target.value) })} /></EuiFormRow></EuiFlexItem>
-              <EuiFlexItem grow={false}><EuiButton size="s" disabled={!canAdminister || !Number.isInteger(automationSettings.maxBacklog) || automationSettings.maxBacklog < 1 || automationSettings.maxBacklog > 1000000 || !Number.isInteger(automationSettings.maxDeferred) || automationSettings.maxDeferred < 1 || automationSettings.maxDeferred > 5000000} isLoading={savingAutomation} onClick={() => saveQueueSettings(automationSettings)}>Save queue settings</EuiButton></EuiFlexItem>
+              <EuiFlexItem grow={false}><EuiFormRow label="Active backlog cap"><EuiFieldNumber min={1} max={1000000} value={automationSettings.maxBacklog} disabled={!canOperate} onChange={(event) => setAutomationSettings({ ...automationSettings, maxBacklog: Number(event.target.value) })} /></EuiFormRow></EuiFlexItem>
+              <EuiFlexItem grow={false}><EuiFormRow label="Deferred cap"><EuiFieldNumber min={1} max={5000000} value={automationSettings.maxDeferred} disabled={!canOperate} onChange={(event) => setAutomationSettings({ ...automationSettings, maxDeferred: Number(event.target.value) })} /></EuiFormRow></EuiFlexItem>
+              <EuiFlexItem grow={false}><EuiButton size="s" disabled={!canOperate || !Number.isInteger(automationSettings.maxBacklog) || automationSettings.maxBacklog < 1 || automationSettings.maxBacklog > 1000000 || !Number.isInteger(automationSettings.maxDeferred) || automationSettings.maxDeferred < 1 || automationSettings.maxDeferred > 5000000} isLoading={savingAutomation} onClick={() => saveQueueSettings(automationSettings)}>Save queue settings</EuiButton></EuiFlexItem>
             </EuiFlexGroup>
           </EuiPanel>
         )}
@@ -864,7 +981,7 @@ export const RulesView: React.FC<Props> = ({ apiService, onToast }) => {
               { field: 'stage', name: 'Stage', render: (value: string) => value || 'Unavailable' },
               { field: 'attempts', name: 'Attempts', render: (value: number) => value == null ? 'Unavailable' : value },
               { field: 'error', name: 'Error', render: (value: AutomationDlqItem['error']) => typeof value === 'string' ? value : value?.message || 'Unavailable' },
-              { name: 'Actions', render: (item: AutomationDlqItem) => <EuiFlexGroup gutterSize="xs" responsive={false}><EuiFlexItem grow={false}><EuiToolTip content="Return this ingestion-time event to the durable queue with its captured ruleset snapshot."><span><EuiButton size="s" disabled={!canAdminister || mutatingDlq !== null} isLoading={mutatingDlq === item.event_id} onClick={() => retryDlqEvent(item.event_id)}>Retry</EuiButton></span></EuiToolTip></EuiFlexItem><EuiFlexItem grow={false}><EuiToolTip content="Remove this dead letter without executing it. This is not a replay."><span><EuiButton size="s" color="danger" disabled={!canAdminister || mutatingDlq !== null} isLoading={mutatingDlq === item.id} onClick={() => resolveDlqEvent(item)}>Resolve</EuiButton></span></EuiToolTip></EuiFlexItem></EuiFlexGroup> },
+              { name: 'Actions', render: (item: AutomationDlqItem) => <EuiFlexGroup gutterSize="xs" responsive={false}><EuiFlexItem grow={false}><EuiToolTip content="Return this ingestion-time event to the durable queue with its captured ruleset snapshot."><span><EuiButton size="s" disabled={!canOperate || mutatingDlq !== null} isLoading={mutatingDlq === item.event_id} onClick={() => retryDlqEvent(item.event_id)}>Retry</EuiButton></span></EuiToolTip></EuiFlexItem><EuiFlexItem grow={false}><EuiToolTip content="Remove this dead letter without executing it. This is not a replay."><span><EuiButton size="s" color="danger" disabled={!canOperate || mutatingDlq !== null} isLoading={mutatingDlq === item.id} onClick={() => resolveDlqEvent(item)}>Resolve</EuiButton></span></EuiToolTip></EuiFlexItem></EuiFlexGroup> },
             ] as any}
           />
         )}
@@ -948,7 +1065,19 @@ export const RulesView: React.FC<Props> = ({ apiService, onToast }) => {
                 {matchField('Rule groups', 'ruleGroups', 'ruleGroupsMode', 'e.g. authentication_failed, pam')}
                 {matchField('Rule IDs', 'ruleIds', 'ruleIdsMode', 'e.g. 5710, 5716')}
                 {matchField('Agents', 'agentNames', 'agentNamesMode', 'Any agent')}
-                <EuiFormRow label="Minimum level" helpText="Wazuh 4.x rule level. Wazuh 5.0 findings carry a severity label instead; the floor applies through its band (0-3 low, 4-6 medium, 7-11 high, 12+ critical)."><EuiFieldNumber min={0} max={16} value={editing.match?.minLevel ?? ''} onChange={(event) => updateMatch({ minLevel: event.target.value === '' ? undefined : Number(event.target.value) })} /></EuiFormRow>
+                {labelSeverity ? (
+                  <EuiFormRow label="Minimum severity" helpText="Findings at or above this severity match. Any also includes informational findings.">
+                    <EuiSelect
+                      options={MIN_SEVERITY_OPTIONS}
+                      value={editing.match?.minLevel == null ? '' : String(representativeLevel(bandFromLevel(editing.match.minLevel)) ?? '')}
+                      onChange={(event) => updateMatch({ minLevel: event.target.value === '' ? undefined : Number(event.target.value) })}
+                      aria-label="Minimum severity"
+                      data-test-subj="wamRuleMinSeverity"
+                    />
+                  </EuiFormRow>
+                ) : (
+                  <EuiFormRow label="Minimum level" helpText="Wazuh rule level, 0 to 16. Leave empty for any level."><EuiFieldNumber min={0} max={16} value={editing.match?.minLevel ?? ''} onChange={(event) => updateMatch({ minLevel: event.target.value === '' ? undefined : Number(event.target.value) })} /></EuiFormRow>
+                )}
                 <EuiFormRow
                   label="Minimum asset criticality"
                   helpText="Criticality stamped on the alert from Settings > Assets (agent name, glob, group or label). Alerts of agents that match no asset entry never meet a floor."
@@ -961,6 +1090,30 @@ export const RulesView: React.FC<Props> = ({ apiService, onToast }) => {
                     data-test-subj="wamRuleMinAssetCriticality"
                   />
                 </EuiFormRow>
+                <EuiFormRow
+                  label="Enrichment verdict"
+                  fullWidth
+                  isInvalid={isBurst && !!editing.match?.enrichmentVerdicts?.length}
+                  error={isBurst && editing.match?.enrichmentVerdicts?.length ? 'Only every-matching-alert triggers support this condition. Clear it or change the trigger.' : undefined}
+                  helpText="The record's worst verdict (stored lookups or a native threat-intel match) must be one of these. A record that has no verdict when it arrives is evaluated once, when a lookup stores one. Not available for correlated bursts."
+                >
+                  <EuiComboBox
+                    fullWidth
+                    placeholder="Any verdict, or none"
+                    options={VERDICT_OPTIONS}
+                    selectedOptions={toOpts(editing.match?.enrichmentVerdicts || undefined)}
+                    isDisabled={isBurst && !editing.match?.enrichmentVerdicts?.length}
+                    onChange={(selected) => updateMatch({ enrichmentVerdicts: selected.length ? (selected.map((option) => option.label) as EnrichmentVerdict[]) : null })}
+                    aria-label="Enrichment verdict"
+                    data-test-subj="wamRuleEnrichmentVerdicts"
+                  />
+                </EuiFormRow>
+                {!!editing.match?.enrichmentVerdicts?.length && autoEnrichmentEnabled === false && (
+                  <>
+                    <EuiCallOut size="s" color="warning" iconType="alert" title="Automatic enrichment is off" data-test-subj="wamRuleVerdictAutoOff">Only records an analyst looks up by hand, or that arrive with a native verdict, can match. Turn on automatic enrichment under Settings &gt; Enrichment to look up new records as they arrive.</EuiCallOut>
+                    <EuiSpacer size="m" />
+                  </>
+                )}
                 {!isBurst && <EuiCallOut size="s" color="primary" iconType="iInCircle" title="All-of is disabled for per-alert triggers">All-of means co-occurrence on the same entity within a burst window. Live per-alert evaluation behaves as Any, so the editor does not offer a misleading All selection.</EuiCallOut>}
                 {isMatchAll(editing) && (
                   <>
@@ -1132,6 +1285,12 @@ export const RulesView: React.FC<Props> = ({ apiService, onToast }) => {
                     {preview.triggeringEntities.slice(0, 8).map((item) => <EuiBadge key={item.entity} color="hollow" style={{ marginRight: 4 }}>{item.entity} ({item.count})</EuiBadge>)}
                   </EuiCallOut>
                 )}
+                {preview && previewIsCurrent && preview.enrichmentCondition && (
+                  <>
+                    <EuiSpacer size="m" />
+                    <EuiCallOut size="s" color="primary" iconType="iInCircle" title="Only stored verdicts are counted" data-test-subj="wamRulePreviewVerdictNote">This preview counts records that already carry one of the chosen verdicts ({preview.enrichmentCondition.verdicts.join(', ')}). Records nobody has looked up yet are not counted, although they can match after enrichment.</EuiCallOut>
+                  </>
+                )}
                 <EuiSpacer size="m" />
                  <EuiCallOut size="s" color="primary" title="Bounded simulation">Preview uses the live normalized evaluator and runtime planner, including sliding windows, deduplication/routing, preconditions, conflict policy, and safety/rate caps. {preview ? `${(preview.sampledAlerts || 0).toLocaleString()} of ${(preview.totalAlerts ?? preview.sampledAlerts ?? 0).toLocaleString()} candidate alerts sampled in ${preview.queryTimeMs || 0} ms. ${preview.truncated ? 'Results are truncated and do not represent the complete candidate set.' : 'Results were not truncated.'}` : 'The result reports sampled and total candidates plus truncation explicitly.'}</EuiCallOut>
                 {preview && <>
@@ -1198,6 +1357,73 @@ export const RulesView: React.FC<Props> = ({ apiService, onToast }) => {
           <p>Existing cases are kept. New alerts will no longer be acted on by this rule.</p>
         </EuiConfirmModal>
       )}
+
+      {backfillRule && canAdminister && (() => {
+        const run = backfillStatus?.run || null;
+        const active = backfillActive(run);
+        const gate = backfillStatus?.precondition;
+        const estimate = backfillStatus?.previewEstimate;
+        return (
+          <EuiConfirmModal
+            title={`Run "${backfillRule.name}" on existing records`}
+            onCancel={closeBackfill}
+            onConfirm={startBackfill}
+            cancelButtonText="Close"
+            confirmButtonText={active ? 'Running…' : 'Run on existing records'}
+            confirmButtonDisabled={!backfillStatus || active || backfillStarting || gate?.allowed !== true}
+            data-test-subj="wamRuleBackfillModal"
+          >
+            <EuiText size="s">
+              <p>The rule is evaluated over records that are already in the queue, oldest first, and acts on the ones that match: the same actions, audit entries, case routing, notifications and safety caps as for new records.</p>
+              <p>A record the rule has already evaluated is never acted on twice, so a run can be repeated. Only this rule runs; other rules, their priority and stop settings are not replayed. Burst windows and cooldowns follow event time. The current status and assignee of each record decide whether its preconditions pass.</p>
+            </EuiText>
+            <EuiSpacer size="m" />
+            <EuiFormRow label="Records from" helpText="At most 2,000 matching records per run. A longer window reports when it was cut short.">
+              <EuiSelect
+                options={BACKFILL_WINDOW_OPTIONS}
+                value={String(backfillHours)}
+                disabled={active || backfillStarting}
+                onChange={(event) => setBackfillHours(Number(event.target.value))}
+                aria-label="Records from"
+                data-test-subj="wamRuleBackfillWindow"
+              />
+            </EuiFormRow>
+            {estimate && (
+              <EuiText size="xs" color="subdued"><p>The last preview matched {estimate.matchingAlerts.toLocaleString()} record{estimate.matchingAlerts === 1 ? '' : 's'} in {estimate.lookbackHours} hours{estimate.truncated ? ' (sample cut short)' : ''}.</p></EuiText>
+            )}
+            {gate && !gate.allowed && (
+              <>
+                <EuiSpacer size="s" />
+                <EuiCallOut size="s" color="warning" iconType="alert" title="This rule cannot be run yet" data-test-subj="wamRuleBackfillBlocked">{gate.reason}</EuiCallOut>
+              </>
+            )}
+            {backfillError && (
+              <>
+                <EuiSpacer size="s" />
+                <EuiCallOut size="s" color="danger" iconType="alert" title="Request failed">{backfillError}</EuiCallOut>
+              </>
+            )}
+            {run && (
+              <>
+                <EuiSpacer size="m" />
+                <EuiCallOut
+                  size="s"
+                  color={run.state === 'failed' ? 'danger' : run.state === 'done' ? 'success' : 'primary'}
+                  iconType={run.state === 'done' ? 'check' : run.state === 'failed' ? 'alert' : 'clock'}
+                  title={run.state === 'queued' ? 'Run queued' : run.state === 'running' ? 'Run in progress' : run.state === 'done' ? 'Last run finished' : 'Last run stopped early'}
+                  data-test-subj="wamRuleBackfillRun"
+                >
+                  <p>Revision {run.ruleRevision}, last {run.hours} hour{run.hours === 1 ? '' : 's'}, requested by {run.requestedBy} {formatRelative(run.requestedAt)}{run.finishedAt ? `, finished ${formatRelative(run.finishedAt)}` : ''}.</p>
+                  <p>{run.counts.matched.toLocaleString()} matched and queued, {run.counts.processed.toLocaleString()} processed{active ? '' : `: ${run.counts.acted.toLocaleString()} acted on, ${run.counts.skipped.toLocaleString()} skipped`}{run.counts.failed ? `, ${run.counts.failed.toLocaleString()} failed` : ''}{run.counts.alreadyQueued ? `; ${run.counts.alreadyQueued.toLocaleString()} were queued by an earlier run of this revision` : ''}.</p>
+                  {run.truncated && <p>The window held more matching records than the cap of {run.maxRecords.toLocaleString()}. The oldest were processed; run a shorter window for the rest.</p>}
+                  {run.waiting && <p>{run.waiting}</p>}
+                  {run.error && <p>{run.error}</p>}
+                </EuiCallOut>
+              </>
+            )}
+          </EuiConfirmModal>
+        );
+      })()}
 
       {confirmRollback !== null && editing?.id && canAdminister && (
         <EuiConfirmModal title={`Roll back to revision ${confirmRollback}?`} onCancel={() => setConfirmRollback(null)} onConfirm={() => { const revision = confirmRollback; setConfirmRollback(null); rollback(revision); }} cancelButtonText="Cancel" confirmButtonText="Roll back" buttonColor="danger">

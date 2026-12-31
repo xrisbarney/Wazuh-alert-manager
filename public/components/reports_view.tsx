@@ -24,6 +24,7 @@ import { AlertTrendChart, StatusTrendChart } from './report_charts';
 import { DonutBreakdown } from './donut_breakdown';
 import { DeltaChip } from './delta_chip';
 import { ReportExportMenu } from './report_export_menu';
+import { MitreCoverageTab } from './mitre_coverage';
 
 // Resolve a picker value (absolute ISO or simple date-math like 'now-7d') to
 // epoch ms. Best-effort: anything it can't parse returns null, which just
@@ -729,6 +730,8 @@ export const ReportsView: React.FC<Props> = ({ apiService, onToast }) => {
             { id: 'performance', name: 'Performance', content: <AnalystPerformanceTab metrics={metrics} /> },
             { id: 'cases-by-analyst', name: 'Cases by analyst', content: <CaseAnalystTab metrics={metrics} /> },
             { id: 'leaderboard', name: 'Leaderboard', content: <LeaderboardTab metrics={metrics} /> },
+            // Mounted (and fetched) only when selected, so the page never waits for it.
+            { id: 'attack-coverage', name: 'ATT&CK coverage', content: <MitreCoverageTab apiService={apiService} from={start} to={end} /> },
           ]}
         />
       )}

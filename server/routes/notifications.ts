@@ -30,7 +30,7 @@ import type {
 import { NOTIFICATION_SETTINGS_UPDATED_ACTION, appendActivity } from '../lib/activity';
 import { getNotificationDispatcherRuntime, readNotificationDispatcherStatus } from '../lib/notifications/dispatcher';
 import { countOutboxByStatus, getOutboxEntry, listOutbox, retryOutboxEntry } from '../lib/notifications/outbox';
-import { requirePluginAdmin } from '../lib/authorization';
+import { hasCapability, requirePluginAdmin } from '../lib/authorization';
 import { readEgressAllowedHosts } from '../lib/egress/url_policy';
 import { getEncryptionKey } from '../lib/secrets_config';
 import { listIndexerChannels } from '../lib/notifications/channels';
@@ -158,15 +158,9 @@ export function redactDispatcherStatus(status: NotificationDispatcherStatus): No
   return { ...rest, errors: [] };
 }
 
-/** True for a plugin administrator; a 403 from the check is the ordinary non-admin answer, anything else propagates. */
-async function callerIsAdmin(context: any, request: any): Promise<boolean> {
-  try {
-    await requirePluginAdmin(context, request);
-    return true;
-  } catch (e: any) {
-    if (e?.statusCode === 403) return false;
-    throw e;
-  }
+/** True when the caller holds `settings.notifications`: the full (unredacted) view of settings, outbox and dispatcher status. */
+function callerIsAdmin(context: any, request: any): Promise<boolean> {
+  return hasCapability(context, request, 'settings.notifications');
 }
 
 /** The fixed payload of a test send: no case, no alert, a note naming the channel. */

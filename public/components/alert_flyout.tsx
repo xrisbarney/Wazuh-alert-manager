@@ -20,7 +20,7 @@ import {
   EuiBadge,
   EuiPanel,
 } from '@elastic/eui';
-import { Alert, AiAnalysis, AlertEnrichment, ThreatMatch, extractIndicators } from '../../common';
+import { Alert, AlertStatus, AiAnalysis, AlertEnrichment, ThreatMatch, extractIndicators } from '../../common';
 import { IndicatorGroups, CopyValueButton, indicatorsAsText } from './indicator_list';
 import { EnrichmentPanel } from './enrichment_panel';
 import { AssetBadge } from './asset_badge';
@@ -41,6 +41,7 @@ import { AssigneePicker } from './assignee_picker';
 import { CasePicker } from './case_picker';
 import { FlyoutNav, FlyoutNavGroup, useFlyoutNavCollapsed } from './flyout_nav';
 import { MetaGrid, MetaGroup, MetaRow } from './meta_grid';
+import { usePermissions } from '../permissions';
 
 /**
  * Alert flyout sections (step 11.1): the former `EuiTabbedContent` tabs as
@@ -203,6 +204,11 @@ const AlertFlyoutInner: React.FC<Props & { terms: ReturnType<typeof useTerminolo
   onEnrichmentUpdated,
   onAddFilter,
 }) => {
+  const { can } = usePermissions();
+  const canTriage = can('alerts.triage');
+  const canClose = can('alerts.close');
+  // Closing is its own capability; every other status change is triage.
+  const lockedStatuses: AlertStatus[] = [...(canTriage ? [] : (['open', 'in_progress'] as AlertStatus[])), ...(canClose ? [] : (['closed'] as AlertStatus[]))];
   const [isExpanded, setIsExpanded] = useState(false);
   const [fieldSearch, setFieldSearch] = useState('');
   // Section rail (11.1): the active section survives opening another alert
@@ -381,7 +387,8 @@ const AlertFlyoutInner: React.FC<Props & { terms: ReturnType<typeof useTerminolo
                       <EuiFormRow label="Status" display="rowCompressed">
                         <StatusButtonGroup
                           status={alert._source.status}
-                          disabled={updating}
+                          disabled={updating || (!canTriage && !canClose)}
+                          lockedStatuses={lockedStatuses}
                           idPrefix={`fly-${alert._id}`}
                           onChange={(s) => onStatusChange(s)}
                           compressed
@@ -396,6 +403,7 @@ const AlertFlyoutInner: React.FC<Props & { terms: ReturnType<typeof useTerminolo
                           onChange={onAssigneeChange}
                           fullWidth
                           compressed
+                          isDisabled={!canTriage}
                         />
                       </EuiFormRow>
                     </EuiFlexItem>
@@ -407,6 +415,7 @@ const AlertFlyoutInner: React.FC<Props & { terms: ReturnType<typeof useTerminolo
                           onChange={(caseId) => onCaseChange(caseId)}
                           fullWidth
                           compressed
+                          isDisabled={!canTriage}
                         />
                       </EuiFormRow>
                     </EuiFlexItem>

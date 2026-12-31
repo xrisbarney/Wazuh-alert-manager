@@ -1,5 +1,8 @@
 import { CoreStart } from '../../../../src/core/public';
 import { API_ROOT, Disposition, ReportExportFormat } from '../../common';
+import type { MitreCoverageResponse } from '../../common';
+import { ALERT_GROUPS_DEFAULT_SIZE } from '../../common';
+import type { AlertGroupBy, AlertGroupSort, AlertGroupsResponse } from '../../common';
 import { AlertStatus, Case, CaseSeverity, CaseStatus, AiProvider, ReportMetrics, AttackGraph, CommentListResponse, EvidenceListResponse, CloseCaseResult, CaseIndicatorsResponse, AlertSiblingVerdictsResponse, EnrichmentSettingsResponse, EnrichmentSourceInput, EnrichmentLookupRequest, EnrichmentLookupResponse, EnrichmentTestResponse, EnrichmentVerdictFilter, AlertEnrichmentLookupResponse, AssetCriticality, AssetEntry, AssetResolution, AssetSettingsResponse, AssetContextResponse, SlaPolicy, SlaPolicyResponse, SlaState, SlaDueBackfillStatus, SlaEscalationStatusResponse, CaseAttachment, CaseAttachmentInput, CaseAttachmentListResponse, CaseTaskCounts, CaseTaskInput, CaseTaskListResponse, CaseTaskMutationResponse, CaseTaskUpdateInput, CaseTimelineResponse, TaskListApplyResponse, TaskListInput, TaskListListResponse, TaskListMutationResponse, CreateCaseTaskListOutcome, ReportSchedule, ReportSchedulesResponse, ReportScheduleLastRunResponse, ReportRunSummary, SavedObjectsBridgeStatus, IndexerChannelsResponse, NotificationSettingsInput, NotificationSettingsResponse, NotificationTestResponse, NotificationOutboxFilter, NotificationOutboxListResponse, NotificationOutboxEntry, NotificationRetryResponse, NotificationStatusResponse } from '../../common';
 import {
   CorrelationRule,
@@ -12,6 +15,13 @@ import {
   CorrelationRuleRevisionsResponse,
   CorrelationRuleUpdateRequest,
 } from '../../common';
+import type {
+  EnrichmentAutoSettings,
+  EnrichmentAutoStatusResponse,
+  RuleBackfillRequest,
+  RuleBackfillStatusResponse,
+} from '../../common';
+import type { AccessPolicy, AccessPolicyResponse } from '../../common/capabilities';
 
 export interface BuildInfo {
   pluginVersion: string;
@@ -109,6 +119,8 @@ export interface AlertFilterParams {
   statuses?: AlertStatus[];
   levelMin?: number;
   levelMax?: number;
+  /** Severity bands; the Wazuh 5.0 counterpart of the level range. */
+  severities?: string[];
   ruleIds?: string[];
   agentNames?: string[];
   alertTypes?: string[];
@@ -122,6 +134,13 @@ export interface AlertFilterParams {
   slaState?: SlaState;
   /** Close outcome (step 2.4); empty = any. */
   disposition?: Disposition[];
+  /**
+   * One group of the grouped queue: with `groupKey` the group's records, with
+   * `groupMissing` the records that have no value for the grouped field.
+   */
+  groupBy?: AlertGroupBy;
+  groupKey?: string;
+  groupMissing?: boolean;
   q?: string;
   from?: string;
   to?: string;
@@ -170,6 +189,7 @@ function toFilterQuery(filters: AlertFilterParams) {
   if (filters.statuses?.length) query.statuses = filters.statuses.join(',');
   if (filters.levelMin != null) query.levelMin = filters.levelMin;
   if (filters.levelMax != null) query.levelMax = filters.levelMax;
+  if (filters.severities?.length) query.severities = filters.severities.join(',');
   if (filters.ruleIds?.length) query.ruleIds = filters.ruleIds.join(',');
   if (filters.agentNames?.length) query.agentNames = filters.agentNames.join(',');
   if (filters.alertTypes?.length) query.alertTypes = filters.alertTypes.join(',');
@@ -179,6 +199,11 @@ function toFilterQuery(filters: AlertFilterParams) {
   if (filters.assetCriticality?.length) query.assetCriticality = filters.assetCriticality.join(',');
   if (filters.slaState) query.slaState = filters.slaState;
   if (filters.disposition?.length) query.disposition = filters.disposition.join(',');
+  if (filters.groupBy && (filters.groupMissing || filters.groupKey != null)) {
+    query.groupBy = filters.groupBy;
+    if (filters.groupMissing) query.groupMissing = true;
+    else query.groupKey = filters.groupKey;
+  }
   if (filters.q) query.q = filters.q;
   if (filters.from) query.from = filters.from;
   if (filters.to) query.to = filters.to;
@@ -326,6 +351,22 @@ export class AlertsApiService {
     return this.http.get(`${API_ROOT}/alerts/counts`, { query: toFilterQuery(filters) });
   }
 
+  /** `GET /alerts/groups`: the queue grouped by one dimension, under the same filters as `fetchAlerts`. */
+  async fetchAlertGroups(
+    filters: AlertFilterParams,
+    opts: { groupBy: AlertGroupBy; sort?: AlertGroupSort; size?: number }
+  ): Promise<AlertGroupsResponse> {
+    const { groupKey, groupMissing, ...listFilters } = filters;
+    return this.http.get(`${API_ROOT}/alerts/groups`, {
+      query: {
+        ...toFilterQuery(listFilters),
+        groupBy: opts.groupBy,
+        sort: opts.sort ?? 'count',
+        size: opts.size ?? ALERT_GROUPS_DEFAULT_SIZE,
+      },
+    });
+  }
+
   async bulkUpdateAlerts(
     ids: string[],
     changes: { status?: AlertStatus; caseId?: string | null; assignedTo?: string | null; disposition?: Disposition; closureReason?: string | null }
@@ -428,6 +469,11 @@ export class AlertsApiService {
 
   async fetchReportMetrics(from: string, to: string): Promise<ReportMetrics> {
     return this.http.get(`${API_ROOT}/reports/metrics`, { query: { from, to } });
+  }
+
+  /** `GET /reports/mitre`: ATT&CK coverage of the same cohort as the metrics. */
+  async fetchMitreCoverage(from: string, to: string): Promise<MitreCoverageResponse> {
+    return this.http.get(`${API_ROOT}/reports/mitre`, { query: { from, to } });
   }
 
   /**
@@ -589,8 +635,13 @@ export class AlertsApiService {
     return this.http.get(`${API_ROOT}/enrichment/settings`);
   }
 
-  async saveEnrichmentSettings(payload: { sources: EnrichmentSourceInput[] }): Promise<EnrichmentSettingsResponse> {
+  async saveEnrichmentSettings(payload: { sources: EnrichmentSourceInput[]; auto?: EnrichmentAutoSettings }): Promise<EnrichmentSettingsResponse> {
     return this.http.put(`${API_ROOT}/enrichment/settings`, { body: JSON.stringify(payload) });
+  }
+
+  /** GET /enrichment/auto/status (v3.1): what the automatic enrichment job did on its last tick. Administrators only. */
+  async fetchEnrichmentAutoStatus(): Promise<EnrichmentAutoStatusResponse> {
+    return this.http.get(`${API_ROOT}/enrichment/auto/status`);
   }
 
   async lookupEnrichment(request: EnrichmentLookupRequest): Promise<EnrichmentLookupResponse> {
@@ -839,6 +890,16 @@ export class AlertsApiService {
     return this.http.post(`${API_ROOT}/rules/preview`, { body: JSON.stringify(payload) });
   }
 
+  /** GET /rules/{id}/backfill (v3.1): the rule's last run on existing records and whether a new one may start. */
+  async fetchRuleBackfill(id: string): Promise<RuleBackfillStatusResponse> {
+    return this.http.get(`${API_ROOT}/rules/${encodeURIComponent(id)}/backfill`);
+  }
+
+  /** POST /rules/{id}/backfill (v3.1): queue a run of the rule over the records of the last `hours`. Administrators only. */
+  async startRuleBackfill(id: string, payload: RuleBackfillRequest): Promise<RuleBackfillStatusResponse> {
+    return this.http.post(`${API_ROOT}/rules/${encodeURIComponent(id)}/backfill`, { body: JSON.stringify(payload) });
+  }
+
   async fetchCaseEvidence(caseId: string, cursor?: string, size = 25): Promise<EvidenceListResponse> {
     return this.http.get(`${API_ROOT}/cases/${caseId}/evidence`, { query: { cursor, size } });
   }
@@ -910,6 +971,18 @@ export class AlertsApiService {
 
   async fetchSystemCapabilities(): Promise<any> {
     return this.http.get(`${API_ROOT}/system/capabilities`);
+  }
+
+  /** The access policy, the fixed presets and the capability catalogue (needs `access.manage`). */
+  async fetchAccessPolicy(): Promise<AccessPolicyResponse> {
+    return this.http.get(`${API_ROOT}/system/access-policy`);
+  }
+
+  /** Replace the access policy: the default mode and every custom role (needs `access.manage`). */
+  async saveAccessPolicy(policy: Pick<AccessPolicy, 'roles' | 'defaultAccess'>): Promise<AccessPolicyResponse> {
+    return this.http.put(`${API_ROOT}/system/access-policy`, {
+      body: JSON.stringify({ roles: policy.roles, defaultAccess: policy.defaultAccess }),
+    });
   }
 
   async fetchLifecycleSettings(): Promise<any> {

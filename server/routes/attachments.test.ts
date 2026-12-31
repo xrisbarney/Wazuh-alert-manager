@@ -11,6 +11,8 @@ import {
   validateAttachmentUrl,
 } from './attachments';
 
+import { invalidateAccessPolicyCache, primeAccessPolicyCache } from '../lib/access_policy';
+
 jest.mock('../lib/opensearch', () => ({ getCurrentUsername: jest.fn(async () => 'analyst') }));
 jest.mock('../lib/identity', () => ({ trustedIdentity: jest.fn() }));
 jest.mock('../lib/case_index_resolution', () => ({ resolveCase: jest.fn() }));
@@ -311,5 +313,22 @@ describe('attachment routes', () => {
     trustedIdentity.mockResolvedValue(ADMIN);
     expect((await r.remove[1](contextWith(client), { params: { id: 'case-1', attachmentId: 'a1' } }, response())).kind).toBe('ok');
     expect(client.index.mock.calls[0][0].body.user).toBe('admin');
+
+    // "Author or administrator" is the content.moderate capability: a custom
+    // role that was granted it may remove someone else's attachment.
+    primeAccessPolicyCache({ roles: { soc_lead: ['cases.attachments', 'content.moderate'], soc_tier1: ['cases.attachments'] }, defaultAccess: 'analyst' });
+    try {
+      client = fakeClient({ docs });
+      trustedIdentity.mockResolvedValue({ ...ANALYST, name: 'lead', securityRoles: ['soc_lead'] });
+      expect((await r.remove[1](contextWith(client), { params: { id: 'case-1', attachmentId: 'a1' } }, response())).kind).toBe('ok');
+      client = fakeClient({ docs });
+      trustedIdentity.mockResolvedValue({ ...ANALYST, name: 'tier1', securityRoles: ['soc_tier1'] });
+      const denied: any = await r.remove[1](contextWith(client), { params: { id: 'case-1', attachmentId: 'a1' } }, response());
+      expect(denied.kind).toBe('forbidden');
+      expect(denied.body.message).toContain('Moderate content');
+      expect(client.delete).not.toHaveBeenCalled();
+    } finally {
+      invalidateAccessPolicyCache();
+    }
   });
 });

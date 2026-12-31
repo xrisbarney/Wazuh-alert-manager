@@ -15,10 +15,10 @@
 #        --checksum ./wazuhAlertManager-2.19.6.zip.sha256
 #
 # Recommended, supply-chain-safe form (download + verify the installer first):
-#   curl -fsSLO <base-url>/download/v3.0.0/install.sh
-#   curl -fsSLO <base-url>/download/v3.0.0/install.sh.sha256
+#   curl -fsSLO <base-url>/download/v3.0.1/install.sh
+#   curl -fsSLO <base-url>/download/v3.0.1/install.sh.sha256
 #   sha256sum -c install.sh.sha256
-#   sudo bash install.sh --version 3.0.0
+#   sudo bash install.sh --version 3.0.1
 
 set -euo pipefail
 
@@ -113,6 +113,32 @@ NATIVE_READ_PATTERNS='"wazuh-states-*","wazuh-threatintel-enrichments*"'
 NOTIFY_ROLE="wazuh_alert_manager_notify"
 NOTIFY_CLUSTER_PERMISSIONS='"cluster:admin/opendistro/alerting/monitor/execute","cluster:admin/opensearch/notifications/configs/get","cluster:admin/opensearch/notifications/feature/publish"'
 NOTIFICATIONS_INDEX="wazuh-alert-manager-v2-notifications"
+# Access roles (both lines): three roles for the PEOPLE who use the plugin.
+# Routes read and write the plugin's stores as the signed-in user, so a user
+# without all_access needs index permissions on the two exact plugin prefixes.
+# The installer only CREATES these roles; mapping users or groups to them is the
+# operator's decision and is printed, never applied.
+#  - admin:    read/write plugin data + Notifications channel list/test. The
+#              server treats this role as a plugin administrator (not lifecycle).
+#  - analyst:  read/write plugin data, no administration.
+#  - readonly: read plugin data only. The server also rejects every
+#              state-changing request from this role.
+# None of them can create, delete, roll over or re-alias an index, and none
+# touches native Wazuh storage.
+SKIP_ACCESS_ROLES=0
+ADMIN_ROLE="wazuh_alert_manager_admin"
+ANALYST_ROLE="wazuh_alert_manager_analyst"
+READONLY_ROLE="wazuh_alert_manager_readonly"
+PLUGIN_INDEX_PATTERNS='"wazuh-alert-status-v2-*","wazuh-alert-manager-v2-*"'
+ACCESS_READ_ACTIONS='"read","indices:admin/get","indices:admin/aliases/get*","indices:admin/aliases/exists*","indices:admin/mappings/get","indices:monitor/settings/get"'
+ACCESS_WRITE_ACTIONS="$ACCESS_READ_ACTIONS"',"write","indices:admin/refresh*"'
+ACCESS_READ_CLUSTER_PERMISSIONS='"cluster_composite_ops_ro","indices:data/read/scroll/clear"'
+ACCESS_WRITE_CLUSTER_PERMISSIONS='"cluster_composite_ops","indices:data/read/scroll/clear"'
+# The SLA due-date backfill (started by saving the SLA policy) runs an
+# update_by_query task as the signed-in administrator and polls / cancels it;
+# without these two the run ends "failed: security_exception (HTTP 403)".
+ADMIN_TASK_CLUSTER_PERMISSIONS='"cluster:monitor/task/get","cluster:admin/tasks/cancel"'
+ACCESS_ROLES_CREATED=""
 INDEXER_ADMIN_PASSWORD="${WAZUH_INDEXER_ADMIN_PASSWORD:-}"
 # Set by the grant functions so the completion banner can tell the truth.
 GRANTS_APPLIED=""
@@ -196,6 +222,9 @@ Install / upgrade:
                        Do not create/map the delivery role $NOTIFY_ROLE
                        (alerting execute + notifications publish + read on
                        $NOTIFICATIONS_INDEX).
+  --skip-access-roles  Do not create the access roles $ADMIN_ROLE,
+                       $ANALYST_ROLE and $READONLY_ROLE
+                       (plugin prefixes only; created but never mapped).
   --dry-run            Resolve and print the plan without changing anything.
 
 Other actions:
@@ -203,7 +232,8 @@ Other actions:
   --grant-store-role   Wazuh 5.0 only: (re)create the plugin store role and map
                        --dashboard-user to it, without installing anything.
   --grant-roles        (Re)apply every role grant (store, native read,
-                       notifications) for --dashboard-user without installing.
+                       notifications) for --dashboard-user and (re)create the
+                       access roles, without installing.
   --uninstall-plugin   Remove the plugin while retaining all data.
   --remove-data        Permanently delete plugin-owned OpenSearch indices
                        (requires separate explicit confirmation).
@@ -602,6 +632,104 @@ ensure_trial_roles() {
   ensure_notification_role
 }
 
+# ---------------------------------------------------------------------------
+# Access roles for plugin users (both Wazuh lines; created, never mapped)
+# ---------------------------------------------------------------------------
+
+# Role JSON from a description, cluster permissions and index actions. The
+# description must not contain double quotes or backslashes.
+access_role_body() {
+  local description="$1" cluster="$2" actions="$3"
+  printf '{"description":"%s","cluster_permissions":[%s],"index_permissions":[{"index_patterns":[%s],"allowed_actions":[%s]}]}' \
+    "$description" "$cluster" "$PLUGIN_INDEX_PATTERNS" "$actions"
+}
+
+access_roles_instructions() {
+  cat <<EOF
+    The plugin reads and writes its stores as the signed-in user. Users without
+    all_access need one of these roles, in addition to their usual dashboard
+    role and $NATIVE_READ_ROLE. Create them as an administrator:
+
+      PUT _plugins/_security/api/roles/$ADMIN_ROLE
+      {
+        "cluster_permissions": [$ACCESS_WRITE_CLUSTER_PERMISSIONS,$NOTIFY_CLUSTER_PERMISSIONS,$ADMIN_TASK_CLUSTER_PERMISSIONS],
+        "index_permissions": [{
+          "index_patterns": [$PLUGIN_INDEX_PATTERNS],
+          "allowed_actions": [$ACCESS_WRITE_ACTIONS]
+        }]
+      }
+      PUT _plugins/_security/api/roles/$ANALYST_ROLE
+      {
+        "cluster_permissions": [$ACCESS_WRITE_CLUSTER_PERMISSIONS],
+        "index_permissions": [{
+          "index_patterns": [$PLUGIN_INDEX_PATTERNS],
+          "allowed_actions": [$ACCESS_WRITE_ACTIONS]
+        }]
+      }
+      PUT _plugins/_security/api/roles/$READONLY_ROLE
+      {
+        "cluster_permissions": [$ACCESS_READ_CLUSTER_PERMISSIONS],
+        "index_permissions": [{
+          "index_patterns": [$PLUGIN_INDEX_PATTERNS],
+          "allowed_actions": [$ACCESS_READ_ACTIONS]
+        }]
+      }
+
+    Then map your own users or groups, for example:
+
+      PUT _plugins/_security/api/rolesmapping/$READONLY_ROLE
+      { "backend_roles": ["<your viewer group>"] }
+
+    Without a mapping nothing changes: all_access users keep administering the
+    plugin and other users keep the access their existing roles give them.
+EOF
+}
+
+ensure_access_roles() {
+  if [ "$SKIP_ACCESS_ROLES" -eq 1 ]; then
+    log "Skipping access roles (--skip-access-roles)"
+    return 0
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "[dry-run] ensure OpenSearch Security roles $ADMIN_ROLE, $ANALYST_ROLE (read/write) and $READONLY_ROLE (read) on $PLUGIN_INDEX_PATTERNS via $INDEXER_URL; no user or group is mapped"
+    return 0
+  fi
+  if ! require_admin_password access_roles_instructions; then
+    GRANTS_NOT_APPLIED="$GRANTS_NOT_APPLIED $ADMIN_ROLE $ANALYST_ROLE $READONLY_ROLE"
+    return 0
+  fi
+  local admin_body analyst_body readonly_body failed=0
+  admin_body="$(access_role_body "Wazuh Alert Manager: plugin administrator. Read/write on the plugin-owned stores (exact prefixes only) plus Notifications channel list and test send. No index lifecycle rights, no native Wazuh storage." "$ACCESS_WRITE_CLUSTER_PERMISSIONS,$NOTIFY_CLUSTER_PERMISSIONS,$ADMIN_TASK_CLUSTER_PERMISSIONS" "$ACCESS_WRITE_ACTIONS")"
+  analyst_body="$(access_role_body "Wazuh Alert Manager: analyst. Read/write on the plugin-owned stores (exact prefixes only). No plugin administration, no index lifecycle rights, no native Wazuh storage." "$ACCESS_WRITE_CLUSTER_PERMISSIONS" "$ACCESS_WRITE_ACTIONS")"
+  readonly_body="$(access_role_body "Wazuh Alert Manager: read-only viewer. Read on the plugin-owned stores (exact prefixes only); the plugin rejects every state-changing request from this role." "$ACCESS_READ_CLUSTER_PERMISSIONS" "$ACCESS_READ_ACTIONS")"
+  if ensure_role "$ADMIN_ROLE" "$admin_body"; then
+    ACCESS_ROLES_CREATED="$ACCESS_ROLES_CREATED $ADMIN_ROLE"
+  else
+    GRANTS_NOT_APPLIED="$GRANTS_NOT_APPLIED $ADMIN_ROLE"
+    failed=1
+  fi
+  if ensure_role "$ANALYST_ROLE" "$analyst_body"; then
+    ACCESS_ROLES_CREATED="$ACCESS_ROLES_CREATED $ANALYST_ROLE"
+  else
+    GRANTS_NOT_APPLIED="$GRANTS_NOT_APPLIED $ANALYST_ROLE"
+    failed=1
+  fi
+  if ensure_role "$READONLY_ROLE" "$readonly_body"; then
+    ACCESS_ROLES_CREATED="$ACCESS_ROLES_CREATED $READONLY_ROLE"
+  else
+    GRANTS_NOT_APPLIED="$GRANTS_NOT_APPLIED $READONLY_ROLE"
+    failed=1
+  fi
+  if [ "$failed" -eq 1 ]; then
+    access_roles_instructions
+    return 0
+  fi
+  log "Created access roles $ADMIN_ROLE, $ANALYST_ROLE and $READONLY_ROLE (exact plugin prefixes only). No user or group was mapped. Map your own with:"
+  log "  PUT _plugins/_security/api/rolesmapping/$ADMIN_ROLE  { \"backend_roles\": [\"<plugin admin group>\"] }"
+  log "  PUT _plugins/_security/api/rolesmapping/$ANALYST_ROLE  { \"backend_roles\": [\"<analyst group>\"] }"
+  log "  PUT _plugins/_security/api/rolesmapping/$READONLY_ROLE  { \"backend_roles\": [\"<viewer group>\"] }"
+}
+
 verify_plugin_runtime() {
   # Backend: the plugin's version route. Unauthenticated it returns 401 (route
   # registered) rather than 404/000 (plugin not loaded), so accept either.
@@ -802,6 +930,7 @@ parse_args() {
       --skip-store-role) SKIP_STORE_ROLE=1; shift ;;
       --skip-native-read-role) SKIP_NATIVE_READ_ROLE=1; shift ;;
       --skip-notification-role) SKIP_NOTIFICATION_ROLE=1; shift ;;
+      --skip-access-roles) SKIP_ACCESS_ROLES=1; shift ;;
       --rollback) ACTION="rollback"; shift ;;
       --grant-store-role) ACTION="grant-store-role"; shift ;;
       --grant-roles) ACTION="grant-roles"; shift ;;
@@ -853,6 +982,7 @@ main() {
       detect_osd_version
       ensure_store_role
       ensure_trial_roles
+      ensure_access_roles
       grants_summary >&2
       exit 0
       ;;
@@ -866,6 +996,7 @@ main() {
   if [ "$DRY_RUN" -eq 1 ]; then
     ensure_store_role
     ensure_trial_roles
+    ensure_access_roles
     install_artifact
     log "Dry run complete."
     exit 0
@@ -873,6 +1004,7 @@ main() {
 
   ensure_store_role
   ensure_trial_roles
+  ensure_access_roles
   install_artifact
 
   cat <<EOF
@@ -902,12 +1034,16 @@ grants_summary() {
       *"$NATIVE_READ_ROLE"*) printf '    Map %s to your analyst groups as well (see the rolesmapping call above).\n' "$NATIVE_READ_ROLE" ;;
     esac
   fi
+  if [ -n "$ACCESS_ROLES_CREATED" ]; then
+    printf '    Access roles created, not mapped to anyone:%s.\n' "$ACCESS_ROLES_CREATED"
+    printf '    Map your admin, analyst and viewer groups to them (see the rolesmapping calls above).\n'
+  fi
   if [ -n "$GRANTS_NOT_APPLIED" ]; then
     printf '    Role grants NOT applied:%s. Re-run with\n' "$GRANTS_NOT_APPLIED"
     printf '      --grant-roles --indexer-admin-password <admin password>\n'
     printf '    (or WAZUH_INDEXER_ADMIN_PASSWORD) or apply the printed REST calls by hand.\n'
   fi
-  if [ -z "$GRANTS_APPLIED" ] && [ -z "$GRANTS_NOT_APPLIED" ]; then
+  if [ -z "$GRANTS_APPLIED" ] && [ -z "$GRANTS_NOT_APPLIED" ] && [ -z "$ACCESS_ROLES_CREATED" ]; then
     printf '    No role grants were attempted (skipped by flags or dry run); re-apply any time with --grant-roles.\n'
   fi
 }

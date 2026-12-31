@@ -18,7 +18,15 @@ import { wazuhCtiLocalProvider } from './wazuh_cti_local';
 import { EnrichmentProvider, EnrichmentSourceError, ResolvedEnrichmentSource } from './provider';
 import { enrichmentSettings, withBuiltInSources } from './settings';
 
-export { enrichmentSettings, withBuiltInSources, builtInCtiLocalSource, normaliseEnrichmentSettings, KIND_CAPABILITIES } from './settings';
+export {
+  enrichmentSettings,
+  withBuiltInSources,
+  builtInCtiLocalSource,
+  normaliseEnrichmentSettings,
+  normaliseEnrichmentAuto,
+  defaultEnrichmentAutoSettings,
+  KIND_CAPABILITIES,
+} from './settings';
 export { cacheDocId, readCachedResult, sourceConfigFingerprint, writeCachedResult } from './cache';
 export { EnrichmentSourceError } from './provider';
 

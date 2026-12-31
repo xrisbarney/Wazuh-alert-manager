@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Organised by symptom. Wazuh Alert Manager 3.0.0 is one plugin for Wazuh 5.0
+Organised by symptom. Wazuh Alert Manager 3.0 is one plugin for Wazuh 5.0
 (OpenSearch Dashboards 3.6.0) and Wazuh 4.12.0-4.14.12 (OpenSearch Dashboards
 2.19.1-2.19.7); where the two lines behave differently each section carries an
 **On Wazuh 5.0** / **On Wazuh 4.x** pair. The first place to look for almost
@@ -22,7 +22,7 @@ sudo journalctl -u wazuh-dashboard -b --no-pager | \
 
 1. Confirm it is installed:
    `sudo /usr/share/wazuh-dashboard/bin/opensearch-dashboards-plugin list`
-   should print `wazuhAlertManager@3.0.0`.
+   should print `wazuhAlertManager@3.0.1`.
 2. The **first start after an install or upgrade** rebuilds browser bundles and
    can take several minutes. Wait, then hard-refresh the browser.
 3. Check that the dashboard is healthy: `sudo systemctl status wazuh-dashboard`.
@@ -33,7 +33,7 @@ sudo journalctl -u wazuh-dashboard -b --no-pager | \
    matching artifact is installed:
 
    ```bash
-   curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash -s -- --version 3.0.0
+   curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash -s -- --version 3.0.1
    ```
 
    The installer picks the zip by the running dashboard's exact version. If
@@ -42,7 +42,7 @@ sudo journalctl -u wazuh-dashboard -b --no-pager | \
    — see [[Installation#supported-versions]].
 5. In a container, confirm the running image actually contains the plugin:
    `docker run --rm --entrypoint /usr/share/wazuh-dashboard/bin/opensearch-dashboards-plugin <image> list`
-   should print `wazuhAlertManager@3.0.0`. The prebuilt images under
+   should print `wazuhAlertManager@3.0.1`. The prebuilt images under
    `ghcr.io/xrisbarney/wazuh-dashboard-alert-manager` do; a plain
    `wazuh/wazuh-dashboard` image does not. See
    [[Installation#container-deployments-docker--kubernetes]].
@@ -51,6 +51,46 @@ Once the app loads, **Settings > About** shows **Plugin version**, **Target
 OpenSearch Dashboards** and **Target Wazuh** (`5.0.0 (reads wazuh-findings-v5-*
 data streams, read only)` or, for example, `4.14.10 (reads wazuh-alerts-*
 indices, read only)`), so you can confirm the right build is running.
+
+---
+
+## Blank page after upgrading the plugin (`n[e] is not a function`)
+
+The app opens to a blank page and the browser console shows
+`n[e] is not a function` (or a similar error from a plugin bundle) right after
+the plugin was upgraded on an unchanged dashboard version, for example 3.0.0 to
+3.0.1 on the same Wazuh release.
+
+The dashboard serves plugin bundles from a URL that only changes with the
+dashboard build, so the browser keeps running its cached copy of the previous
+plugin against the new server. Hard-reload the page (Ctrl+Shift+R, or
+Cmd+Shift+R on macOS) or clear the site data for the dashboard, in every
+browser that had the app open. Nothing is wrong on the server:
+`GET /api/wazuh_alert_manager/system/version` answers with the new version.
+**Settings > About** reads **Bundle state: Current** once the browser and the
+server run the same release.
+
+---
+
+## A control is disabled, or an action answers 403
+
+Two layers decide what a person can do, and each fails differently:
+
+- **A 403 that names a capability** (*This action needs the "Close cases"
+  capability*), or a disabled control whose tooltip names one: the person's
+  roles do not hold that plugin capability. An administrator grants it under
+  **Settings > Administration > Access**.
+- **A 403 with `security_exception`**: the person's OpenSearch role lacks an
+  index or cluster permission. Compare it with the installer's access roles.
+- **Read-only access badge although the role was given capabilities**: the
+  person is also mapped to `wazuh_alert_manager_readonly`, which overrides
+  every custom role, or **Users with no listed role** is set to **Read-only**
+  and none of their roles is listed.
+- **A change on the Access page has not applied yet**: each dashboard process
+  caches the access policy for 30 seconds.
+
+`GET /api/wazuh_alert_manager/system/capabilities`, called as that person,
+lists what they hold. See [[Building a custom role|Custom-Roles]].
 
 ---
 
@@ -400,7 +440,7 @@ at send time. The messages tell you which rule refused the URL:
 | `... must use HTTPS.` | Plain `http` | Use HTTPS, or for a lab host that is allowlisted switch on **Insecure transport (lab only)** |
 
 The env var is set on the dashboard service, never in the yml; the current
-list is echoed to administrators as **Currently allowed hosts:** at the top of
+list is echoed to users who can configure those pages as **Currently allowed hosts:** at the top of
 **Settings > Intelligence > Enrichment** and in the **Channels** help text of
 **Settings > Workflow > Notifications**. See
 [[Enrichment#egress-policy-and-wazuh_alert_manager_egress_allowed_hosts]] and
@@ -421,8 +461,9 @@ run; re-enter the secret. See [[Security Model|Security-Model#secrets-at-rest]].
 ## Notifications stay queued, fail, or never arrive
 
 Open **Settings > Workflow > Notifications** and read the **Delivery outbox**
-panel (every signed-in user sees it; administrators also see the **Lease
-holder**, the recorded error text and the **Retry** action).
+panel (every signed-in user sees it; with the **Notifications** capability,
+`settings.notifications`, you also see the **Lease holder**, the recorded error
+text and the **Retry** action).
 
 1. **Nothing is ever queued.** The **Delivery** switch must read
    **Notifications enabled**; while it reads **Notifications disabled
@@ -467,8 +508,8 @@ holder**, the recorded error text and the **Retry** action).
    attempts, so the entry becomes `dead`; set the variable (or re-enter the
    secret), then **Retry**.
 7. **`dead`.** Five attempts failed, or the channel was removed, disabled or
-   blocked by the policy (those are dead-lettered immediately). An
-   administrator's **Retry** puts it back to `pending` with the attempt count
+   blocked by the policy (those are dead-lettered immediately). **Retry**
+   (needs `settings.notifications`) puts it back to `pending` with the attempt count
    kept, so a persistent failure is dead again after one more try: fix the
    cause first.
 8. **A Notifications-channel delivery "succeeds" but arrives as plain text.**
@@ -546,8 +587,9 @@ See [[Notifications#delivery-outbox]].
 ### Queue paused or admission closed
 
 - **Queue paused** keeps enabled rules and admitted events but processes
-  nothing; an `all_access` administrator switches **Process automation
-  queue** back on and clicks **Save queue settings**.
+  nothing; someone with the **Operate the automation queue** capability
+  (`automation.operate`) switches **Process automation queue** back on and
+  clicks **Save queue settings**.
 - The runtime line reads `Admission is closed` when the active backlog reaches
   **Active backlog cap** (events are then `deferred`) or the **Deferred cap**
   is reached (events go to the dead-letter queue with stage `admission` and
@@ -555,8 +597,10 @@ See [[Notifications#delivery-outbox]].
   after checking that workers are healthy; work completed after a resume is
   delayed completion of ingestion-time events with their captured ruleset, not
   a historical replay.
-- Read-only controls mean your effective Security identity lacks
-  `all_access`; an SSO/LDAP group name alone is not enough (see
+- Read-only controls mean none of your effective Security roles holds the
+  capability: `rules.manage` for the rules, `automation.operate` for the queue
+  and dead letters. An SSO/LDAP group name alone is not enough; the role it is
+  mapped to counts (see [[Building a custom role|Custom-Roles]] and
   [[Lifecycle-Retention-and-RBAC#authorization-matrix]]).
 
 ### Dead-letter queue
@@ -565,7 +609,7 @@ See [[Notifications#delivery-outbox]].
 - **Retry** re-queues the original ingestion-time event with its captured
   ruleset snapshot (idempotent); it never applies current rules to old
   records. **Resolve** removes the entry without running it.
-- Both need `all_access`. The same stage and error recurring after a retry
+- Both need the `automation.operate` capability. The same stage and error recurring after a retry
   points at a mapping, payload, authorization or storage problem; read the
   dashboard log before retrying again.
 
@@ -585,7 +629,7 @@ Due timestamps are stamped once, when a record is first projected
 | **Due** is `—` on closed records | Closed records never show a countdown | Expected; their verdict is in `reporting.sla_tier` / `reporting.sla_met` |
 | No **Escalated** badges, no **SLA breached** history rows | The escalation scanner is not running, or no rule qualifies yet | Read the status line under **Escalations** on **Settings > Workflow > SLA** (below) |
 
-**Run the due-date backfill (administrator, API only — there is no button):**
+**Run the due-date backfill (needs the `settings.sla` capability, API only — there is no button):**
 
 ```bash
 # start (202 running, 200 skipped when another replica holds the lease)
@@ -604,6 +648,12 @@ and verdict, and cases are never backfilled (a case's `sla_due_at` is
 recomputed when its severity is changed). It derives the band from
 `rule.level` **on Wazuh 4.x** and from `severity_label` **on Wazuh 5.0**
 (`informational` counts as Low), so one run works on either line.
+
+A run that ends `failed` with a 403 (`security_exception`) was started by a
+user without the cluster permissions `cluster:monitor/task/get` and
+`cluster:admin/tasks/cancel`. `all_access` has them; `wazuh_alert_manager_admin`
+gained them in 3.0.1, so re-run `install.sh --grant-roles` on an install that
+created the role earlier, then start the backfill again.
 
 **Scanner status** (line under **Escalations** on **Settings > Workflow > SLA**,
 also `GET /api/wazuh_alert_manager/sla/escalation/status`):

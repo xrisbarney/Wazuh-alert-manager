@@ -1,7 +1,8 @@
 # Supported versions
 
-The 3.0 line supports Wazuh 4.12 through 4.14 and Wazuh 5.0 (GA); **v2.0.4
-remains the latest stable release**. See
+The 3.0 line supports Wazuh 4.12 through 4.14 and Wazuh 5.0 (GA); **v3.0.1 is
+the current release**. See
+[RELEASE_NOTES_v3.0.1.md](./RELEASE_NOTES_v3.0.1.md) and
 [RELEASE_NOTES_v3.0.0.md](./RELEASE_NOTES_v3.0.0.md).
 
 OpenSearch Dashboards enforces an exact match between a plugin's

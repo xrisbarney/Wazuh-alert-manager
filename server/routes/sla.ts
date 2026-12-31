@@ -12,8 +12,7 @@ import {
   SLA_POLICY_UPDATED_ACTION,
 } from '../../common';
 import type { SlaDueBackfillStatus, SlaEscalationStatusPublic, SlaEscalationStatusResponse, SlaPolicyResponse } from '../../common';
-import { isPluginAdmin, requirePluginAdmin } from '../lib/authorization';
-import { trustedIdentity } from '../lib/identity';
+import { hasCapability, requirePluginAdmin } from '../lib/authorization';
 import { appendActivity } from '../lib/activity';
 import { DEFAULT_SLA_POLICY, LoadedSlaPolicy, loadSlaPolicy, saveSlaPolicy } from '../lib/sla/policy';
 import { beginSlaDueBackfill, readSlaDueBackfillStatus, scheduleSlaDueBackfill } from '../lib/sla/due_backfill';
@@ -193,7 +192,7 @@ export function defineSlaRoutes(router: IRouter) {
       const runtime = getSlaEscalationRuntime();
       const stored = await readSlaEscalationStatus(client);
       let status: SlaEscalationStatusPublic | null = stored;
-      if (stored && !isPluginAdmin(await trustedIdentity(context, request))) {
+      if (stored && !(await hasCapability(context, request, 'settings.sla'))) {
         const { holder, ...rest } = stored;
         status = rest;
       }

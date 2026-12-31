@@ -28,6 +28,7 @@ One plugin for Wazuh 5.0 and Wazuh 4.12–4.14.
 **Reference**
 - [[Architecture]]
 - [[Security Model]]
+- [[Building a custom role|Custom-Roles]]
 - [[Troubleshooting]]
 - [[FAQ]]
 

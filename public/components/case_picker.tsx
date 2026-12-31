@@ -12,6 +12,7 @@ interface Props {
   compressed?: boolean;
   fullWidth?: boolean;
   placeholder?: string;
+  isDisabled?: boolean;
 }
 
 /**
@@ -29,6 +30,7 @@ export const CasePicker: React.FC<Props> = ({
   compressed = true,
   fullWidth = false,
   placeholder = 'Search by title, or paste a case ID',
+  isDisabled = false,
 }) => {
   const [options, setOptions] = useState<EuiComboBoxOptionOption[]>([]);
   const [loading, setLoading] = useState(false);
@@ -106,6 +108,7 @@ export const CasePicker: React.FC<Props> = ({
       compressed={compressed}
       fullWidth={fullWidth}
       isClearable
+      isDisabled={isDisabled}
     />
   );
 };

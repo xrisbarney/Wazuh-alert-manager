@@ -322,3 +322,65 @@ export const TACTIC_PLAIN: Record<string, string> = {
   Exfiltration: 'Took data out',
   Impact: 'Caused damage',
 };
+
+/**
+ * The 14 enterprise tactics in kill-chain order (Reconnaissance ... Impact):
+ * the key order of `TACTIC_PLAIN`, so there is one tactic list. The ATT&CK
+ * coverage report lays its matrix columns out in this order.
+ */
+export const ATTACK_TACTICS: readonly string[] = Object.keys(TACTIC_PLAIN);
+
+// ATT&CK tactic ids, for sources that carry `TA00xx` instead of the name.
+const TACTIC_BY_ID: Record<string, string> = {
+  TA0043: 'Reconnaissance',
+  TA0042: 'Resource Development',
+  TA0001: 'Initial Access',
+  TA0002: 'Execution',
+  TA0003: 'Persistence',
+  TA0004: 'Privilege Escalation',
+  TA0005: 'Defense Evasion',
+  TA0006: 'Credential Access',
+  TA0007: 'Discovery',
+  TA0008: 'Lateral Movement',
+  TA0009: 'Collection',
+  TA0011: 'Command and Control',
+  TA0010: 'Exfiltration',
+  TA0040: 'Impact',
+};
+
+function tacticKey(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[-_]+/g, ' ')
+    .replace(/\bdefence\b/g, 'defense')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const TACTIC_BY_KEY: Record<string, string> = Object.fromEntries(ATTACK_TACTICS.map((tactic) => [tacticKey(tactic), tactic]));
+
+// Newer ATT&CK releases split Defense Evasion into Stealth and Defense
+// Impairment, and the Wazuh 5.0 ruleset already tags findings with the new
+// names (seen live: T1222 under "Defense Impairment"). Both fold into the
+// Defense Evasion column so 4.x and 5.0 records share one matrix.
+const TACTIC_ALIASES: Record<string, string> = {
+  'defense impairment': 'Defense Evasion',
+  stealth: 'Defense Evasion',
+};
+
+/**
+ * Canonical enterprise tactic name for a stored tactic value, or null when it
+ * is not one of the 14. Tolerates case ("Command And Control"), kill-chain
+ * slugs ("defense-evasion"), the British spelling and tactic ids ("TA0006").
+ */
+export function normalizeTactic(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim();
+  if (!value) return null;
+  const byId = TACTIC_BY_ID[value.toUpperCase()];
+  if (byId) return byId;
+  const key = tacticKey(value);
+  if (Object.prototype.hasOwnProperty.call(TACTIC_BY_KEY, key)) return TACTIC_BY_KEY[key];
+  return Object.prototype.hasOwnProperty.call(TACTIC_ALIASES, key) ? TACTIC_ALIASES[key] : null;
+}

@@ -2,23 +2,25 @@ import { schema } from '@osd/config-schema';
 import { IRouter } from '../../../../src/core/server';
 import {
   API_ROOT,
+  ENRICHMENT_AUTO_SEVERITY_BANDS,
   ENRICHMENT_LOOKUP_TYPES,
   ENRICHMENT_MAX_SOURCES,
   ENRICHMENT_SETTINGS_DOC_ID,
   ENRICHMENT_SOURCE_KINDS,
   ENRICHMENT_VERDICTS,
 } from '../../common';
-import type { AlertEnrichment, AlertEnrichmentLookupResponse, EnrichmentLookupType, EnrichmentSettingsResponse } from '../../common';
-import { extractIndicators, mergeAlertEnrichment } from '../../common';
+import type { EnrichmentAutoStatusResponse, EnrichmentSettingsResponse } from '../../common';
 import { requirePluginAdmin } from '../lib/authorization';
 import { appendActivity } from '../lib/activity';
 import { readEgressAllowedHosts } from '../lib/egress/url_policy';
-import { assertManagedWriteTarget } from '../lib/index_namespace';
-import { resolveAlerts } from '../lib/index_resolution';
 import { getCurrentUsername } from '../lib/opensearch';
 import { getEncryptionKey } from '../lib/secrets_config';
-import { canonicalLookupValue, enrichmentSettings, runEnrichmentLookup, testEnrichmentSource, withBuiltInSources } from '../lib/enrichment';
-import { buildSiblingVerdicts } from './indicators';
+import { enrichmentSettings, normaliseEnrichmentAuto, runEnrichmentLookup, testEnrichmentSource, withBuiltInSources } from '../lib/enrichment';
+import { lookupAndStoreAlertEnrichment } from '../lib/enrichment/alert_lookup';
+import { getEnrichmentAutoRuntime, readEnrichmentAutoStatus } from '../lib/enrichment/auto';
+
+// The stored lookup lives in lib/ since v3.1 (the automatic job runs it too).
+export { ENRICHMENT_WRITE_ATTEMPTS, lookupAndStoreAlertEnrichment } from '../lib/enrichment/alert_lookup';
 
 const lookupTypeSchema = schema.oneOf(ENRICHMENT_LOOKUP_TYPES.map((type) => schema.literal(type)) as any);
 
@@ -56,6 +58,22 @@ const sourceSchema = schema.object(
   { unknowns: 'forbid' }
 );
 
+/**
+ * Automatic enrichment (v3.1). Shape only; `normaliseEnrichmentAuto` clamps
+ * the numbers and checks the rest. Optional: a body without it leaves the
+ * stored block as it is.
+ */
+const autoSchema = schema.object(
+  {
+    enabled: schema.boolean({ defaultValue: false }),
+    minSeverity: schema.maybe(schema.oneOf(ENRICHMENT_AUTO_SEVERITY_BANDS.map((band) => schema.literal(band)) as any)),
+    indicatorTypes: schema.maybe(schema.arrayOf(lookupTypeSchema, { maxSize: ENRICHMENT_LOOKUP_TYPES.length })),
+    maxLookupsPerTick: schema.maybe(schema.number()),
+    maxAgeMinutes: schema.maybe(schema.number()),
+  },
+  { unknowns: 'forbid' }
+);
+
 function failure(response: any, e: any) {
   const statusCode = e?.statusCode || e?.meta?.statusCode || 500;
   if (statusCode === 400) return response.badRequest({ body: { message: e.message } });
@@ -67,109 +85,12 @@ function failure(response: any, e: any) {
 function settingsBody(masked: any): EnrichmentSettingsResponse {
   return {
     sources: withBuiltInSources(masked.sources || []) as any,
+    auto: normaliseEnrichmentAuto(masked.auto),
     encryptionConfigured: Boolean(getEncryptionKey()),
     egressAllowedHosts: readEgressAllowedHosts(),
     updated_at: masked.updated_at,
     updated_by: masked.updated_by,
   };
-}
-
-/**
- * Run a lookup for one indicator of an alert and store the bounded result on
- * the alert record (`enrichment`, plugin-owned). The value must be an
- * indicator the record (or its 4.x VirusTotal / Maltiverse siblings) carries,
- * so the stored object only ever describes the alert it hangs off. Writes go
- * through the resolved physical index behind the write alias, guarded by
- * `assertManagedWriteTarget`, as a partial update so concurrent status /
- * comment / sync writes are never clobbered, and under `if_seq_no` /
- * `if_primary_term` so concurrent lookups never drop each other's items.
- * When no enabled source supports the type nothing is written or audited.
- */
-export async function lookupAndStoreAlertEnrichment(
-  client: any,
-  input: { alertId: string; type: EnrichmentLookupType; value: string; sourceIds?: string[]; refresh?: boolean; user: string },
-  options: { now?: Date; logger?: { warn(message: string): void } } = {}
-): Promise<AlertEnrichmentLookupResponse> {
-  const { alertId, type, value, sourceIds, refresh, user } = input;
-  const locations = await resolveAlerts(client, [alertId], true, true);
-  const found = locations.get(alertId);
-  if (!found) throw Object.assign(new Error('Alert not found'), { statusCode: 404 });
-
-  const canonical = canonicalLookupValue(type, value);
-  let siblingMatches: any[] = [];
-  if (found.source?.threat?.integration == null) {
-    try {
-      siblingMatches = (await buildSiblingVerdicts(client, alertId)).matches;
-    } catch (e) {
-      // Sibling verdicts only widen the accepted set; the record's own indicators still count.
-    }
-  }
-  const known = extractIndicators(found.source, { siblingMatches }).some((item) => item.type === type && item.value === canonical);
-  if (!known) {
-    throw Object.assign(new Error(`"${canonical.slice(0, 128)}" is not a ${type} indicator of alert ${alertId}.`), { statusCode: 400 });
-  }
-
-  const now = options.now || new Date();
-  const lookup = await runEnrichmentLookup(client, { type, value: canonical, sourceIds, refresh }, { now, logger: options.logger });
-  if (!lookup.results.length) {
-    // No enabled source supports this type (or none of the requested ids do):
-    // nothing was looked up, so the record and the audit trail stay untouched.
-    const existing = found.source?.enrichment;
-    return { ...lookup, alertId, enrichment: existing && typeof existing === 'object' ? existing : null };
-  }
-
-  const enrichment = await storeAlertEnrichment(client, alertId, found, lookup, now);
-  await appendActivity(client, {
-    targetType: 'alert',
-    targetId: alertId,
-    user,
-    action: 'enrichment_lookup',
-    to: `${type}:${canonical}`,
-  });
-  return { ...lookup, alertId, enrichment };
-}
-
-/** Bounded retries for the optimistic-concurrency write of `enrichment`. */
-export const ENRICHMENT_WRITE_ATTEMPTS = 5;
-
-/**
- * Merge `lookup` into the alert's stored `enrichment` and write it with
- * `if_seq_no` / `if_primary_term`. Concurrent lookups on the same alert (the
- * flyout's "Lookup all", two analysts) each read the record, merge and write;
- * a 409 means another writer landed first, so the record is re-resolved and
- * the merge redone on the fresh object instead of replacing it with a stale
- * one. The lookup itself is never repeated.
- */
-async function storeAlertEnrichment(
-  client: any,
-  alertId: string,
-  initial: { index: string; source?: any; seqNo?: number; primaryTerm?: number },
-  lookup: Awaited<ReturnType<typeof runEnrichmentLookup>>,
-  now: Date
-): Promise<AlertEnrichment> {
-  let current = initial;
-  for (let attempt = 1; ; attempt++) {
-    const enrichment: AlertEnrichment = mergeAlertEnrichment(current.source?.enrichment, lookup, now);
-    const guarded = typeof current.seqNo === 'number' && typeof current.primaryTerm === 'number';
-    try {
-      // wait_for: the flyout re-reads the alert (and the queue re-searches for
-      // the badge / filter) right after this call; see routes/alerts.ts bulk-update.
-      await client.update({
-        index: assertManagedWriteTarget(current.index),
-        id: alertId,
-        body: { doc: { enrichment } },
-        refresh: 'wait_for',
-        ...(guarded ? { if_seq_no: current.seqNo, if_primary_term: current.primaryTerm } : {}),
-      });
-      return enrichment;
-    } catch (e: any) {
-      const status = e?.meta?.statusCode || e?.statusCode;
-      if (status !== 409 || attempt >= ENRICHMENT_WRITE_ATTEMPTS) throw e;
-    }
-    const fresh = (await resolveAlerts(client, [alertId], true, true)).get(alertId);
-    if (!fresh) throw Object.assign(new Error('Alert not found'), { statusCode: 404 });
-    current = fresh;
-  }
 }
 
 export function defineEnrichmentRoutes(router: IRouter) {
@@ -187,15 +108,18 @@ export function defineEnrichmentRoutes(router: IRouter) {
     {
       path: `${API_ROOT}/enrichment/settings`,
       validate: {
-        body: schema.object({ sources: schema.arrayOf(sourceSchema, { maxSize: ENRICHMENT_MAX_SOURCES }) }),
+        body: schema.object({
+          sources: schema.arrayOf(sourceSchema, { maxSize: ENRICHMENT_MAX_SOURCES }),
+          auto: schema.maybe(autoSchema),
+        }),
       },
     },
     async (context, request, response) => {
       try {
         const identity = await requirePluginAdmin(context, request);
         const client = context.core.opensearch.client.asCurrentUser;
-        const { sources } = request.body as any;
-        const masked = await enrichmentSettings.write(client, { sources }, { actor: identity.name });
+        const { sources, auto } = request.body as any;
+        const masked = await enrichmentSettings.write(client, auto === undefined ? { sources } : { sources, auto }, { actor: identity.name });
         await appendActivity(client, {
           targetType: 'system',
           targetId: ENRICHMENT_SETTINGS_DOC_ID,
@@ -209,6 +133,24 @@ export function defineEnrichmentRoutes(router: IRouter) {
       }
     }
   );
+
+  // What the automatic job did on its last tick. Administrators only, like
+  // the settings it sits next to.
+  router.get({ path: `${API_ROOT}/enrichment/auto/status`, validate: false }, async (context, request, response) => {
+    try {
+      await requirePluginAdmin(context, request);
+      const client = context.core.opensearch.client.asCurrentUser;
+      const [masked, status] = await Promise.all([enrichmentSettings.read(client), readEnrichmentAutoStatus(client)]);
+      const body: EnrichmentAutoStatusResponse = {
+        ...getEnrichmentAutoRuntime(),
+        settings: normaliseEnrichmentAuto((masked as any).auto),
+        status,
+      };
+      return response.ok({ body });
+    } catch (e: any) {
+      return failure(response, e);
+    }
+  });
 
   router.post(
     {

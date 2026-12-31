@@ -60,7 +60,7 @@ reporting, features, limitations and development.
 
 ## Status
 
-**v3.0.0** is current ([notes](./RELEASE_NOTES_v3.0.0.md)). The 2.0 line ends
+**v3.0.1** is current ([notes](./RELEASE_NOTES_v3.0.1.md); 3.0.0 [notes](./RELEASE_NOTES_v3.0.0.md)). The 2.0 line ends
 at **v2.0.4** — the version cited in the published evaluation — and keeps its
 docs on the [`2.0` branch](https://github.com/xrisbarney/Wazuh-alert-manager/tree/2.0)
 and the [`v2.0.4` tag](https://github.com/xrisbarney/Wazuh-alert-manager/tree/v2.0.4).

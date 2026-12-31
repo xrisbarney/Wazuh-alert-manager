@@ -13,6 +13,8 @@ The plugin title appears in the breadcrumb bar, matching the Wazuh modules.
 > - **On Wazuh 4.x** the unit is an **alert**, read from the `wazuh-alerts-*` indices, and the same places read **Alerts** / **Alert queue** / **Alert details** / **Alert ID** / **Related alerts** / **Linked alerts** / **Close this alert?**
 >
 
+**What you can change depends on your role.** Viewing and exporting need no capability. Every action (triage, closing, comments, case edits, tasks, attachments, enrichment lookups, AI analysis, each settings page) needs a plugin capability that an administrator assigns to your OpenSearch Security role. A control whose capability you lack is disabled, with a tooltip that names the capability, and a role with no capability at all shows a **Read-only access** badge in the header. See [Settings > Administration > Access](#settings) and [[Building a custom role|Custom-Roles]].
+
 ---
 
 ## The work queue (Findings on 5.0, Alerts on 4.x)
@@ -56,7 +58,7 @@ The filter panel sits above the grid. Edits are drafts until you apply them:
 |---|---|
 | **Status** | Chips **Open**, **In progress**, **Closed**. |
 | **SLA** | Two exclusive chips: **Breached** (open or in-progress records whose resolve due date has passed) and **Due within 1h**. A second click clears the chip. |
-| **Level min** / **Level max** | Numeric floor and ceiling. **On 5.0** the numbers are translated into bands, so `Level min 7` means High + Critical and `Level max 3` means Low + Informational. **On 4.x** they filter `rule.level` directly. Apply is blocked while min > max. |
+| **Severity** (5.0) / **Level min** and **Level max** (4.x) | **On 5.0** a multi-select of severities (**Critical**, **High**, **Medium**, **Low**, **Informational**; placeholder **Any**), because findings carry a label and no numeric level. **On 4.x** a numeric floor and ceiling on `rule.level`; Apply is blocked while min > max. |
 | **Rule ID** | Exact rule ids, free text allowed. **On 5.0** rule ids are UUIDs; **on 4.x** they are numbers such as `5710`. |
 | **Agent** | Agent names, free text allowed. |
 | **Alert type** | The record's rule groups. **On 5.0** these are the finding's tags, for example `attack.t1110`, `wazuh-fim`, `wazuh-generic-1`; **on 4.x** the classic group names such as `authentication_failed`, `sshd`, `syscheck`. |
@@ -84,6 +86,21 @@ Both work queues are data grids, so the layout is yours:
 - **Reset layout** — restores the default columns, widths, density, sort and page.
 
 Every choice is remembered **per browser** (local storage, `wam.alertsGrid.*` and `wam.casesGrid.*`), not per user account. A column added by a later plugin version appears automatically; a column you hid stays hidden.
+
+### Grouping the queue
+
+During a burst the queue can be hundreds of rows of the same rule. **Group by** in the queue header collapses them: **None** (default), **Rule**, **Agent**, **Source IP**, **Severity**, **Assignee** or **Technique**. The choice is remembered per browser (`wam.alertsGrid.groupBy`) and works together with every filter, the time range and auto refresh. The count tiles do not change.
+
+Each group row shows the group (for a rule: its description and `Rule <id>`), the number of records, the **Open** / **In progress** / **Closed** split, the highest severity in the group, the latest record, the number of distinct agents and how many records are unassigned. Records that have no value for the field (no source IP, nobody assigned) form their own **(none)** group at the end.
+
+- **Sort groups by** — **Count** (default), **Latest** or **Severity** (groups holding the most severe records first).
+- **Expand** — click a row or its arrow. The group's records load into the normal grid, with the same columns, sorting, flyout and paging, 20 per page. Several groups can be open at once; collapsing a group drops its rows.
+- **Select** — tick rows inside expanded groups as usual; the bulk bar counts the selection across groups. **Select all** on a group row selects every record of the group, up to the 1,000 a bulk action takes. A larger group shows **Select first 1,000**: apply the action, then select the rest.
+- **Filter icon** — applies the group as a normal filter and returns to the flat list. Rule, agent and assignee land in their filter fields, severity in the severity filter (5.0) or the level range (4.x), and source IP, technique and **(none)** in the search box.
+
+At most 50 groups are listed (200 with **Show the top 200**). When there are more, the footer says so: *Showing the top 50 of ~1,240 groups; 8,310 alerts are in other groups.* A `~` marks an estimated group count. Narrow the filters to reach the rest.
+
+**Technique** groups on the MITRE ATT&CK technique ID. A record with several techniques is counted in each of its groups, so the group counts can add up to more than the total. **Severity** groups on the band (Info, Low, Medium, High, Critical), so it works for 4.x levels and 5.0 labels alike.
 
 ### Row actions and bulk actions
 
@@ -294,7 +311,7 @@ A checklist stored on the case (up to 100 tasks):
 
 1. Click **Add task**, fill in **Task** (what needs doing, up to 200 characters), optionally **Owner** and **Due**, and click **Add**.
 2. Tick the checkbox to mark it done (the plugin records who and when); untick to reopen.
-3. Use the pencil (**Edit task**) or trash (**Remove task**) on a row. Only the task's author, the case assignee or a plugin administrator may remove a task.
+3. Use the pencil (**Edit task**) or trash (**Remove task**) on a row. Only the task's author, the case assignee or someone with the **Moderate content** capability (`content.moderate`) may remove a task.
 4. To append a reusable set, pick one in **Apply task list…** and click **Apply**. Due dates are counted from the moment of applying, and a task list is applied at most once per case (*Task list already applied* otherwise). Task lists are defined under **Settings > Task lists**.
 
 On a closed case the section is read-only (*case is closed, tasks are read-only*).
@@ -305,7 +322,7 @@ On a closed case the section is read-only (*case is closed, tasks are read-only*
 
 - **Add link** — **Name** and **URL** (http or https; internal addresses are fine because only your browser opens them), then **Attach link**.
 - **Upload file** — pick a **File** (up to 2 MiB: text, CSV, JSON, PDF, PNG, JPEG, ZIP or PCAP), optionally change **Name**, then **Upload**.
-- Each row offers **Download** (files always download as an attachment, never render in the dashboard) or **Open link**, and **Remove** (uploader or plugin administrator only).
+- Each row offers **Download** (files always download as an attachment, never render in the dashboard) or **Open link**, and **Remove** (the uploader, or someone with the **Moderate content** capability).
 
 Files are stored in the plugin's own index; nothing is fetched server-side.
 
@@ -374,11 +391,11 @@ All under `/api/wazuh_alert_manager`; every route runs as the signed-in user and
 
 ![Settings with the section navigation collapsed to an icon rail (the toggle above the list restores it; the choice is remembered per browser)](images/settings-nav-collapsed.png)
 
-Settings sits beside a grouped navigation rail that collapses to an icon strip; the choice is remembered per browser, and `?tab=settings` deep links still work. Most pages are edited by Wazuh administrators (`all_access`) and readable by everyone.
+Settings sits beside a grouped navigation rail that collapses to an icon strip; the choice is remembered per browser, and `?tab=settings` deep links still work. Each page needs its own capability to change; the `all_access` and `wazuh_alert_manager_admin` roles hold all of them. Most pages are readable by everyone, while **Enrichment**, **Assets**, **Reports** and **Access** need their capability to open as well. See [[Building a custom role|Custom-Roles]].
 
 **Workflow**
 
-- **Automation rules** — ingestion-time rules with match, trigger and action stages; a draft must be previewed before it is enabled. On 5.0 the **Minimum level** floor applies through the severity bands and **Rule IDs** / **Rule groups** take UUIDs and tags. See [[Automation Rules]].
+- **Automation rules** — ingestion-time rules with match, trigger and action stages; a draft must be previewed before it is enabled. On 5.0 the floor is a **Minimum severity** applied through the severity bands, and **Rule IDs** / **Rule groups** take UUIDs and tags. See [[Automation Rules]].
 - **Task lists** — reusable sets of case tasks (title, owner, due offset). Apply one from the create-case modal, a case's Tasks section, or an automation rule that opens a case. Details under [Task lists](#task-lists) below.
 - **SLA** — assign and resolve targets per severity band (on 5.0 the labels map onto the bands directly, informational counting as Low) and up to 20 escalation rules. See [[Reporting#sla-targets]].
 - **Notifications** — bind delivery channels (an existing Wazuh Notifications channel, or a direct HMAC-signed webhook), choose which events each one receives, send a test, and watch the delivery outbox. See [[Notifications]].
@@ -394,24 +411,31 @@ Settings sits beside a grouped navigation rail that collapses to an icon strip; 
 - **Reports** — scheduled Markdown summaries (daily or weekly UTC slots, a range in days, and the channels to deliver to). See [[Reporting#scheduled-summaries]].
 - **Background sync** — enable or pause the sync and set its interval (15–3,600 s); the runtime health panel shows the watermark and failures. The page also carries the **Discover and Reporting** card (see [[Reporting#discover-and-opensearch-reporting]]). The native source (`wazuh-findings-v5-*` on 5.0, `wazuh-alerts-*` on 4.x) is read only; everything else about the source is configured in `opensearch_dashboards.yml` (see [[Architecture#configuration-keys-opensearch_dashboardsyml]]). Details under [Background sync](#background-sync) below.
 - **Storage & lifecycle** — the source-state callout (**Reading Wazuh 5.0 findings from wazuh-findings-v5-\*** / **Reading Wazuh 4.x alerts from wazuh-alerts-\***, or *waiting* / *blocked* with the reason), generation rollover and retention, every plugin-owned store, and the reviewed retire / restore / purge operations. Mutating controls need the lifecycle role. See [[Lifecycle Retention and RBAC]] and [[Case Evidence and Case Lifecycle]].
+
+**Administration**
+
+- **Access** — which OpenSearch Security roles may do what. Type a security role name under **Roles**, select **Add**, tick its capabilities (22 of them, grouped as Findings, Cases, Intelligence, Automation, Settings and Administration) and click **Save access policy**. **Users with no listed role** decides what a signed-in user gets whose roles match no row: **Analyst (default)** or **Read-only**. The four preset roles (`all_access`, `wazuh_alert_manager_admin`, `wazuh_alert_manager_analyst`, `wazuh_alert_manager_readonly`) are fixed and cannot be edited. A change applies within 30 seconds. The page needs the **Manage access** capability (`access.manage`), and it decides actions only: which data a role can read and write still comes from its OpenSearch index permissions. Storage and lifecycle actions are not capabilities. See [[Building a custom role|Custom-Roles]].
+
+**About**
+
 - **About** — plugin version, build IDs, **Target OpenSearch Dashboards** and **Target Wazuh** (which reads *reads wazuh-findings-v5-\* data streams, read only* on 5.0 and *reads wazuh-alerts-\* indices, read only* on 4.x). **Bundle state** reads **Current** when the browser and server bundles came from the same release; **Update available** prompts a reload.
 
 ### Task lists
 
-**Settings > Workflow > Task lists** (page title **Task lists**, subtitle *Reusable task checklists. Apply one from the Create case dialog, the case Tasks tab or an automation rule; each task list is applied at most once per case.*). Reading the page is open to every signed-in user; creating, editing, enabling and deleting need the Wazuh/OpenSearch Security `all_access` role, otherwise the page shows the callout **Task lists are administered by Wazuh administrators** and the table is read-only. The page is identical on Wazuh 5.0 and Wazuh 4.x.
+**Settings > Workflow > Task lists** (page title **Task lists**, subtitle *Reusable task checklists. Apply one from the Create case dialog, the case Tasks tab or an automation rule; each task list is applied at most once per case.*). Reading the page is open to every signed-in user; creating, editing, enabling and deleting need the **Task lists** capability (`settings.taskLists`, held by `all_access` and `wazuh_alert_manager_admin`; see [[Building a custom role|Custom-Roles]]), otherwise the page shows the callout **Task lists are administered by Wazuh administrators** and the table is read-only. The page is identical on Wazuh 5.0 and Wazuh 4.x.
 
 ![Settings > Workflow > Task lists](images/settings-task-lists.png)
 
 ![The task list editor: name, description, and ordered tasks with an optional owner and a due offset in minutes](images/settings-task-list-editor.png)
 
-- **Defined task lists** table: **Name** (with the description beneath it), **Tasks** (count), **Enabled** (a switch for administrators, an **Enabled** / **Disabled** badge for everyone else), **Updated** (relative time *by <user>*), and for administrators the **Edit** and **Delete** icons. Empty state: *No task lists defined. Create the first one with "New task list".*
+- **Defined task lists** table: **Name** (with the description beneath it), **Tasks** (count), **Enabled** (a switch with the **Task lists** capability, an **Enabled** / **Disabled** badge for everyone else), **Updated** (relative time *by <user>*), and with the capability the **Edit** and **Delete** icons. Empty state: *No task lists defined. Create the first one with "New task list".*
 - **New task list** opens the editor; it is disabled while another editor is open and once 200 task lists exist.
 - Editor fields: **Name** (unique ignoring case, 1-120 characters), **Status** switch (**Enabled** / **Disabled**; a disabled list cannot be applied), **Description** (up to 2000 characters), and **Tasks** rows with **Task title** (1-200 characters), **Owner (optional)** (up to 256 characters) and **Due in (min)** (1-525600 minutes after the apply time, optional). Each row has **Move up**, **Move down** and **Remove task**; **Add task (n/50)** stops at 50 tasks. **Create task list** / **Save task list** submits, **Cancel** discards. Validation messages name the row (*Task 2 needs a title.*).
 - **Delete** asks *Delete "<name>"?* with the note *Cases that already applied it keep their tasks. Automation rules that reference it stop applying a task list when they create a case.* Buttons: **Keep** / **Delete task list**.
 - Caps: 200 task lists, 50 tasks per list. Applying a list to a case is attributed to the user who applied it; a second apply of the same list to the same case is a no-op (`applied: false, reason: already_applied`), and a closed case or a disabled list is refused.
 - Every change writes an audit event (`task_list_created`, `task_list_updated`, `task_list_deleted`) on the subject `system/task_list:<id>`, with the name as `to` and the previous name as `from`; applying a list writes `task_list_applied` on the case.
 
-Scripting: `GET /api/wazuh_alert_manager/task-lists` (optionally `?enabled=true`) and `GET /task-lists/{id}` are open to any signed-in user; `POST /task-lists`, `PUT /task-lists/{id}` and `DELETE /task-lists/{id}` need `all_access`. `PUT` replaces the whole document. A duplicate name answers 409 *A task list named "<x>" already exists.* and the cap answers 409 *There are already 200 task lists; delete one first.* `POST /cases/{id}/task-lists/{taskListId}/apply` is open to any signed-in user.
+Scripting: `GET /api/wazuh_alert_manager/task-lists` (optionally `?enabled=true`) and `GET /task-lists/{id}` are open to any signed-in user; `POST /task-lists`, `PUT /task-lists/{id}` and `DELETE /task-lists/{id}` need `settings.taskLists`. `PUT` replaces the whole document. A duplicate name answers 409 *A task list named "<x>" already exists.* and the cap answers 409 *There are already 200 task lists; delete one first.* `POST /cases/{id}/task-lists/{taskListId}/apply` needs the **Manage case tasks** capability (`cases.tasks`), which the analyst preset includes.
 
 ### Background sync
 

@@ -34,14 +34,14 @@ import {
 import { AlertsApiService } from '../services/api';
 import { ASSET_CRITICALITY_BADGE_COLOR, assetCriticalityLabel } from './asset_badge';
 import { SettingsFormActions, SettingsPageHeader } from './settings_page';
+import { capabilityAdminHelp, capabilityGranted } from '../permissions';
 
 interface Props {
   apiService: AlertsApiService;
   onToast: (title: string, color: 'success' | 'danger' | 'primary', text?: string) => void;
 }
 
-const ADMIN_HELP =
-  'Your effective Wazuh authorization does not include all_access. OpenSearch Security roles, not SSO/LDAP group names, control asset administration.';
+const ADMIN_HELP = capabilityAdminHelp('settings.assets');
 
 export const KIND_LABELS: Record<AssetMatchKind, string> = {
   name: 'Agent name (exact)',
@@ -145,7 +145,7 @@ export const AssetSettingsView: React.FC<Props> = ({ apiService, onToast }) => {
   useEffect(() => {
     apiService
       .fetchSystemCapabilities()
-      .then((capabilities: any) => setCanAdminister(Boolean(capabilities?.isPluginAdmin)))
+      .then((capabilities: any) => setCanAdminister(capabilityGranted(capabilities, 'settings.assets')))
       .catch(() => setCanAdminister(false))
       .finally(() => setCapabilitiesLoaded(true));
     load().finally(() => setLoading(false));

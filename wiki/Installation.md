@@ -12,17 +12,17 @@ right zip from the detected OpenSearch Dashboards version.
 curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash
 
 # Pinned release (recommended)
-curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash -s -- --version 3.0.0
+curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/download/install.sh | sudo bash -s -- --version 3.0.1
 ```
 
 For stronger supply-chain safety, download and verify the installer before
 running it (recommended):
 
 ```bash
-curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0/install.sh
-curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.0/install.sh.sha256
+curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.1/install.sh
+curl -fsSLO https://github.com/xrisbarney/Wazuh-alert-manager/releases/download/v3.0.1/install.sh.sha256
 sha256sum -c install.sh.sha256
-sudo bash install.sh --version 3.0.0
+sudo bash install.sh --version 3.0.1
 ```
 
 Offline or air-gapped hosts: copy the zip for your dashboard version and its
@@ -118,7 +118,7 @@ the artifact and refuses any version not in this table — it never guesses.
 Wazuh patch releases do not all use the same dashboard version, which is why
 4.14 has five rows. Check this table again after upgrading Wazuh.
 
-3.0.0 is the current release; the 2.0 line (last release 2.0.4) stays
+3.0.1 is the current release; the 2.0 line (last release 2.0.4) stays
 available. Pin the version you want with `--version <version>`. Without
 `--version` the installer selects the latest **stable** release; GitHub
 pre-releases are installed only when named explicitly.
@@ -196,8 +196,8 @@ descriptor, never on the command line.
   evidence sources).
 - Deletes plugin data during an upgrade (data lives in OpenSearch, not on disk).
 - Purges legacy `wazuh-alert-status` (retained read-only migration input).
-- Grants anything beyond the three plugin-scoped roles below, or maps
-  `wazuh_alert_manager_native_read` to your analyst groups for you.
+- Grants anything beyond the plugin-scoped roles below, or maps any role to
+  your own users or groups for you.
 - Disables certificate verification for downloaded releases.
 
 ## Role grants
@@ -219,6 +219,39 @@ chips read "no access", and notification deliveries record a 403 and stay
 queued. The full reasoning behind each role is in
 [[Security Model#roles-the-plugin-needs]].
 
+### Access roles for people
+
+Routes act as the signed-in user, so a person without `all_access` needs index
+permissions on the plugin's two prefixes. The installer creates three roles for
+that on both lines and maps **nobody** to them; map your own users or groups.
+Opt out with `--skip-access-roles`.
+
+| Role | Grants (only on `wazuh-alert-status-v2-*` and `wazuh-alert-manager-v2-*`) | In the plugin |
+|---|---|---|
+| `wazuh_alert_manager_admin` | document read and write, index metadata read, refresh; cluster `cluster_composite_ops`, the three delivery permissions of `wazuh_alert_manager_notify` (channel picker and test send), and `cluster:monitor/task/get` plus `cluster:admin/tasks/cancel` (SLA due-date recalculation) | Every capability. Not a lifecycle manager |
+| `wazuh_alert_manager_analyst` | document read and write, index metadata read, refresh; cluster `cluster_composite_ops` | The analyst capabilities: triage, closing, comments, cases, enrichment lookups, AI analysis |
+| `wazuh_alert_manager_readonly` | document read, index metadata read; cluster `cluster_composite_ops_ro` | No capability: view and export only |
+
+None of them can create, delete, roll over or re-alias an index, and none
+grants anything on native Wazuh storage. Map them in addition to the person's
+usual dashboard role and `wazuh_alert_manager_native_read`:
+
+```
+PUT _plugins/_security/api/rolesmapping/wazuh_alert_manager_analyst
+{ "backend_roles": ["<your analyst group>"] }
+```
+
+The two task permissions on `wazuh_alert_manager_admin` are new in 3.0.1.
+**On an existing install, re-run `install.sh --grant-roles`** (with
+`--indexer-admin-password` where the installer cannot read the credentials
+file) so the role gains them; without them the SLA due-date recalculation ends
+`failed` with a 403 for an administrator who is not `all_access`.
+
+These three roles are fixed presets. For any other combination, for example a
+role that may manage automation rules but not close cases, an administrator
+assigns plugin capabilities to any security role under
+**Settings > Administration > Access**; see [[Building a custom role|Custom-Roles]].
+
 ### The one mapping call left to you
 
 The asset context chips and the 5.0 local CTI lookups read native indices **as
@@ -237,10 +270,12 @@ own identity needs the role as well. The people who pick channels under
 **Settings > Notifications** additionally need the reserved
 `notifications_read_access` role, which the installer does not grant.
 
-Administration of the plugin's own settings pages does not come from these
-roles: a plugin administrator is a user whose effective Security roles include
-`all_access`, and lifecycle controls need `all_access` or
-`index_management_full_access`. See [[Lifecycle, Retention and RBAC|Lifecycle-Retention-and-RBAC]].
+What a person may do in the plugin is a set of capabilities, not a property
+of the three service roles above: `all_access` and `wazuh_alert_manager_admin`
+hold every capability, the other access roles hold their preset, and custom
+roles hold what **Settings > Administration > Access** gives them (see
+[[Building a custom role|Custom-Roles]]). Lifecycle controls are separate and need
+`all_access` or `index_management_full_access`. See [[Lifecycle, Retention and RBAC|Lifecycle-Retention-and-RBAC]].
 
 ## Wazuh 5.0 specifics
 
@@ -304,7 +339,7 @@ rollback and role grants; apply the grants afterwards with
 `install.sh --grant-roles` or the REST calls under [Role grants](#role-grants).
 
 1. Download the zip for your exact dashboard version from the
-   [release page](https://github.com/xrisbarney/Wazuh-alert-manager/releases/tag/v3.0.0)
+   [release page](https://github.com/xrisbarney/Wazuh-alert-manager/releases/tag/v3.0.1)
    together with its `.sha256`, and verify it: `sha256sum -c wazuhAlertManager-<osd>.zip.sha256`.
 2. Stop the dashboard: `sudo systemctl stop wazuh-dashboard`.
 3. Remove the previous plugin if upgrading, then install the zip with the
@@ -383,7 +418,7 @@ wazuh_alert_manager.notifications.dashboardUrl: https://soc.example.com   # make
 
 1. Open the Wazuh dashboard side nav and choose **Wazuh alert manager**. The
    first tab reads **Findings** on Wazuh 5.0 and **Alerts** on Wazuh 4.x.
-2. Open **Settings > About**. **Plugin version** reads `3.0.0`; **Target
+2. Open **Settings > About**. **Plugin version** reads `3.0.1`; **Target
    Wazuh** reads `5.0.0 (reads wazuh-findings-v5-* data streams, read only)`
    on 5.0 or, for example, `4.14.10 (reads wazuh-alerts-* indices, read only)`
    on 4.x.
@@ -414,11 +449,11 @@ and environment variables.
 ```bash
 # Wazuh 5.0
 docker pull ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:5.0.0            # tracks the latest stable plugin release
-docker pull ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:5.0.0-wam3.0.0   # pinned to this plugin release
+docker pull ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:5.0.0-wam3.0.1   # pinned to this plugin release
 
 # Wazuh 4.14.10
 docker pull ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:4.14.10
-docker pull ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:4.14.10-wam3.0.0
+docker pull ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:4.14.10-wam3.0.1
 ```
 
 One tag exists per Wazuh release in the table above, so pick the tag that
@@ -461,13 +496,13 @@ row); 4.x images build as uid 1000, the default.
 # Wazuh 5.0
 docker build -f docker/Dockerfile \
   --build-arg WAZUH_VERSION=5.0.0 --build-arg OSD_VERSION=3.6.0 \
-  --build-arg PLUGIN_VERSION=3.0.0 --build-arg PLUGIN_UID=0 --build-arg PLUGIN_GID=0 \
+  --build-arg PLUGIN_VERSION=3.0.1 --build-arg PLUGIN_UID=0 --build-arg PLUGIN_GID=0 \
   -t wazuh-dashboard-alert-manager:5.0.0 .
 
 # Wazuh 4.14.10
 docker build -f docker/Dockerfile \
   --build-arg WAZUH_VERSION=4.14.10 --build-arg OSD_VERSION=2.19.6 \
-  --build-arg PLUGIN_VERSION=3.0.0 -t wazuh-dashboard-alert-manager:4.14.10 .
+  --build-arg PLUGIN_VERSION=3.0.1 -t wazuh-dashboard-alert-manager:4.14.10 .
 ```
 
 A two-line Dockerfile on top of the official image works as well if you prefer
@@ -501,14 +536,14 @@ docker run --rm --entrypoint /usr/share/wazuh-dashboard/bin/opensearch-dashboard
 docker run --rm --entrypoint /usr/share/wazuh-dashboard/bin/opensearch-dashboards-plugin \
   ghcr.io/xrisbarney/wazuh-dashboard-alert-manager:4.14.10 list
 
-# expected output includes: wazuhAlertManager@3.0.0
+# expected output includes: wazuhAlertManager@3.0.1
 ```
 
 ## Upgrading
 
 ### From another 3.0 build or between Wazuh patches
 
-Rerun the installer (`--version 3.0.0` or latest). It backs up the current
+Rerun the installer (`--version 3.0.1` or latest). It backs up the current
 plugin, swaps the code, keeps every plugin-owned index, and re-applies the role
 grants. After a **Wazuh** upgrade that changes the dashboard version, rerun the
 installer so the matching artifact is installed; the dashboard will not load
@@ -516,6 +551,21 @@ the previous zip. Moving a stack from Wazuh 4.x to Wazuh 5.0 is the same
 operation from the plugin's point of view: the 5.0 build keeps its own sync
 cursor (`sync_state:wazuh5_findings`), and records already in the plugin's
 stores stay readable.
+
+Two things to do after upgrading to 3.0.1:
+
+- **Hard-reload the browser** (or clear the site data for the dashboard) when
+  the dashboard version itself did not change. The dashboard serves plugin
+  bundles from a URL that only changes with the dashboard build, so the browser
+  can keep running the previous plugin's cached bundle. The symptom is a blank
+  page with `n[e] is not a function` in the browser console.
+- **Re-apply the role grants** if the access roles already exist and the
+  installer had no indexer admin credentials during the upgrade:
+  `install.sh --grant-roles --indexer-admin-password <pw>`. This adds the two
+  task permissions to `wazuh_alert_manager_admin` (see
+  [Access roles for people](#access-roles-for-people)). Nothing changes for
+  existing users until an access policy is saved under
+  **Settings > Administration > Access**.
 
 ### From 2.x
 
@@ -543,7 +593,9 @@ every replica exactly as for a fresh install. Three things to know:
    (delivery), and on Wazuh 5.0 `wazuh_alert_manager_store`. Map
    `wazuh_alert_manager_native_read` to your analyst groups — the installer
    prints the exact call (see [The one mapping call left to you](#the-one-mapping-call-left-to-you)).
-   Without the grants the plugin degrades visibly rather than failing.
+   Without the grants the plugin degrades visibly rather than failing. It also
+   creates the three access roles for people without `all_access`, mapped to
+   nobody (see [Access roles for people](#access-roles-for-people)).
 3. **New environment variables.** `WAZUH_ALERT_MANAGER_EGRESS_ALLOWED_HOSTS`
    is the only way to reach a private or `.local` enrichment source or webhook
    receiver. `WAZUH_ALERT_MANAGER_ENCRYPTION_KEY` is unchanged, but now also
@@ -581,8 +633,8 @@ curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/dow
 
 | Command | Effect |
 |---------|--------|
-| `install.sh --version 3.0.0` | Fresh install, upgrade, or same-version reinstall |
-| `install.sh --grant-roles [--indexer-admin-password <pw>]` | (Re)apply every role grant (store on 5.0, native read, notifications) without touching the installed plugin |
+| `install.sh --version 3.0.1` | Fresh install, upgrade, or same-version reinstall |
+| `install.sh --grant-roles [--indexer-admin-password <pw>]` | (Re)apply every role grant (store on 5.0, native read, notifications, the three access roles) without touching the installed plugin |
 | `install.sh --grant-store-role` | Wazuh 5.0 only: (re)create the store role and map `--dashboard-user` to it |
 | `install.sh --dry-run` | Resolve versions/artifacts and print the plan, including the grants it would apply, without changing anything |
 | `install.sh --no-restart` | Install but leave the dashboard stopped |
@@ -593,7 +645,7 @@ curl -fsSL https://github.com/xrisbarney/Wazuh-alert-manager/releases/latest/dow
 Options shared by the install and grant modes: `--dashboard-user` (default
 `kibanaserver`), `--indexer-url` (default `https://127.0.0.1:9200`),
 `--indexer-admin-password`, `--skip-store-role`, `--skip-native-read-role`,
-`--skip-notification-role`, `--base-url`, `--dashboard-root`.
+`--skip-notification-role`, `--skip-access-roles`, `--base-url`, `--dashboard-root`.
 
 ## Release-side tooling
 
