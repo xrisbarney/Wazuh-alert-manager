@@ -11,7 +11,7 @@ Both work the same way on Wazuh 4.x and Wazuh 5.0; the differences (where agent 
 
 | Need | Why | Where |
 |------|-----|-------|
-| Plugin administrator (`all_access`) | Only administrators can add, edit or delete asset entries; everyone else reads them. | [[Installation#role-grants]] |
+| The **Asset criticality** capability (`settings.assets`) | Needed to open the settings page and to add, edit or delete asset entries. The `all_access` and `wazuh_alert_manager_admin` roles hold it. Everyone else still sees the resulting badge and filter. | [[Building a custom role|Custom-Roles]] |
 | `wazuh_alert_manager_native_read` on the dashboard's service identity | The asset context chips read `wazuh-states-*` live; without the role the row shows **Not available**. The installer grants it. | [[Installation#role-grants]] |
 | The dashboard's own `wazuhCore` plugin (Wazuh 4.x only) | Agent group entries on 4.x are resolved through the Wazuh server API; it is present on every Wazuh Dashboard and needs no setup. | [[Installation#wazuh-4x-specifics]] |
 | Enrichment (optional) | Indicator verdicts sit beside the asset chips in the same flyout rail. | [[Enrichment]] |
@@ -94,7 +94,7 @@ PUT _plugins/_security/api/rolesmapping/wazuh_alert_manager_native_read
 
 ## Settings > Intelligence > Assets (asset criticality)
 
-The page title is **Asset criticality**. It is administered by plugin administrators (effective OpenSearch Security role `all_access`); everyone else sees the callout *"Asset criticality is administered by Wazuh administrators"* and the note that analysts still see the criticality badge, filter and automation floors an administrator configured. The entries live in the plugin's meta index (document `asset_settings`); there is no `opensearch_dashboards.yml` key for assets and no secret is involved.
+The page title is **Asset criticality**. Opening it and changing it both need the **Asset criticality** capability (`settings.assets`), which the `all_access` and `wazuh_alert_manager_admin` roles hold and an administrator can grant to any other role under **Settings > Administration > Access** (see [[Building a custom role|Custom-Roles]]); everyone else sees the callout *"Asset criticality is administered by Wazuh administrators"* and the note that analysts still see the criticality badge, filter and automation floors an administrator configured. The entries live in the plugin's meta index (document `asset_settings`); there is no `opensearch_dashboards.yml` key for assets and no secret is involved.
 
 ![Settings > Intelligence > Assets with one criticality entry: the agent named ubuntu is high, tagged lab](images/settings-assets.png)
 
@@ -174,9 +174,9 @@ All under `/api/wazuh_alert_manager`:
 
 | Route | Who | Purpose |
 |-------|-----|---------|
-| `GET /assets/settings` | plugin administrator | the stored entries plus `updated_at` / `updated_by` |
-| `PUT /assets/settings` `{ "assets": [ … ] }` | plugin administrator | replace the whole list (400 names the offending entry, e.g. *Asset "web": a glob match needs at least one \* or ? wildcard*) |
-| `GET /assets/resolve?agentName=&groups=&labels=` | plugin administrator | the **Test match** call (`groups` and `labels` comma separated, labels as `key=value`) |
+| `GET /assets/settings` | `settings.assets` | the stored entries plus `updated_at` / `updated_by` |
+| `PUT /assets/settings` `{ "assets": [ … ] }` | `settings.assets` | replace the whole list (400 names the offending entry, e.g. *Asset "web": a glob match needs at least one \* or ? wildcard*) |
+| `GET /assets/resolve?agentName=&groups=&labels=` | `settings.assets` | the **Test match** call (`groups` and `labels` comma separated, labels as `key=value`) |
 | `GET /assets/context?agentId=&agentName=` | any signed-in user | the chip data; 400 unless one parameter is given; each family answers with its own `status` (`ok`, `no_access`, `not_available`, `error`) and the response carries `line` (4 or 5) and the deep links |
 
 ## Limits and things that do not exist

@@ -1,6 +1,7 @@
 # Wazuh Alert Manager 3.0
 
-This page documents the **3.0.0** release: one plugin for Wazuh 4.12 through
+This page documents the 3.0 line, the **3.0.0** release and the **3.0.1**
+update: one plugin for Wazuh 4.12 through
 4.14 and Wazuh 5.0. The same source tree and the same `*-v2-*` storage serve
 both lines: a 4.x build reads `wazuh-alerts-*`, a 5.0 build reads the
 `wazuh-findings-v5-*` data streams. Each artifact targets one exact
@@ -8,6 +9,101 @@ OpenSearch Dashboards version and the installer picks it for you.
 
 The 2.0 line (last release 2.0.4) stays available and is untouched by this
 release; its notes are on [[Release Notes 2.0.3 (historical)|Release-Notes-2.0]].
+
+## 3.0.1
+
+The current release of the 3.0 line. Same supported Wazuh releases, same
+storage; no index or mapping migration.
+
+**ATT&CK coverage**
+
+- Reporting has an **ATT&CK coverage** tab: the MITRE ATT&CK techniques seen on
+  the alerts or findings of the period, laid out as the enterprise matrix (14
+  tactics in kill-chain order, gaps visible) with a sortable technique table.
+  It shows detections seen, not rules installed.
+- Each technique opens a detail with its status split, true-positive and
+  false-positive counts, last seen, top rules and **Open in queue**. The queue
+  accepts `?q=<lucene>` (and `from` / `to`) in the URL for that.
+- New read-only route `GET /api/wazuh_alert_manager/reports/mitre`. See
+  [[Reporting#attck-coverage-tab]].
+
+**Roles and capabilities**
+
+- What a role may do is now a set of 22 plugin capabilities that an
+  administrator assigns to any OpenSearch Security role name under
+  **Settings > Administration > Access**, in any combination (for example
+  "may write automation rules but not close cases"). Data access still comes
+  from index permissions.
+- New roles `wazuh_alert_manager_admin` (administers the plugin without
+  `all_access`) and `wazuh_alert_manager_readonly` (view and export only, with
+  a **Read-only access** badge). `install.sh` creates them and
+  `wazuh_alert_manager_analyst` on the two plugin prefixes only and maps
+  nobody (`--skip-access-roles` to opt out, `--grant-roles` to re-create).
+- Those three and `all_access` are fixed presets. With no access policy saved
+  nothing changes for existing users; **Users with no listed role** work as
+  analysts by default and can be switched to read-only.
+- Every state-changing route is checked against one route table, and a 403
+  names the missing capability. Lifecycle actions are not capabilities and
+  still need `all_access` or `index_management_full_access`.
+- `wazuh_alert_manager_admin` also carries `cluster:monitor/task/get` and
+  `cluster:admin/tasks/cancel`, which the SLA due-date recalculation needs.
+- New page [[Building a custom role|Custom-Roles]].
+
+**Queue grouping**
+
+- The work queue has a **Group by** control (None, Rule, Agent, Source IP,
+  Severity, Assignee, Technique), remembered per browser: one row per group
+  with its count, status split, highest severity, latest record, distinct
+  agents and unassigned count.
+- Expanding a group loads its records into the normal grid. **Select all**
+  selects up to the 1,000 records a bulk action takes, and the filter icon
+  applies the group as a filter. See [[User Guide#grouping-the-queue|User-Guide#grouping-the-queue]].
+- New read-only route `GET /api/wazuh_alert_manager/alerts/groups`; the list,
+  counts and CSV routes accept `groupBy` with `groupKey` or `groupMissing`.
+
+**Automation**
+
+- **Run on existing records**: an enabled rule whose current definition has a
+  successful preview can be run over the records of the last 1 hour to 7 days,
+  through the normal queue and executor, never acting twice on a record. At
+  most 2,000 matching records per run from the UI (5,000 through the API).
+- New match condition **Enrichment verdict** (malicious, suspicious, clean,
+  unknown) for every-matching-alert rules. See [[Automation Rules|Automation-Rules]].
+
+**Enrichment**
+
+- **Automatic enrichment** (off by default, **Settings > Enrichment**): a
+  background job looks up the indicators of new records at or above a severity
+  floor, within a per-run lookup budget. Lookups are audited as
+  `system:enrichment`. New yml keys
+  `wazuh_alert_manager.enrichment.auto.enabled` and `.tickSeconds`. See
+  [[Enrichment#automatic-enrichment]].
+
+**Workbench**
+
+- On Wazuh 5.0 the queue filter and the rule editor ask for a severity instead
+  of a numeric level. Wazuh 4.x keeps the level range.
+- The linked findings or alerts table of a case shows description, agent and
+  rule, severity, status, evidence state and time, with a status summary.
+- Long Wazuh 5.0 rule ids are shortened in tables; the full id is in the
+  tooltip and the detail view.
+
+**Fixes**
+
+- The SLA due-date recalculation failed with a 403 for a plugin administrator
+  who was not `all_access`.
+- The ATT&CK tactic names "Defense Impairment" and "Stealth" used by the Wazuh
+  5.0 ruleset are shown under Defense Evasion.
+
+**Upgrading from 3.0.0**
+
+- Install as usual: `sudo bash install.sh --version 3.0.1`.
+- Re-run `sudo bash install.sh --grant-roles` if the access roles already
+  exist, so `wazuh_alert_manager_admin` gains the two task permissions.
+- Hard-reload the browser after the upgrade. The dashboard serves plugin code
+  from a URL that only changes with the dashboard build, so a cached copy of
+  the old plugin can show a blank page.
+- Nothing changes for existing users until an access policy is saved.
 
 ## Supported releases
 

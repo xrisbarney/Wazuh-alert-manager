@@ -6,9 +6,9 @@ Three things to keep straight:
 
 - **Indicators** are extracted from the projected record by the plugin itself, with no network call. They are listed on the alert flyout **Overview** (panel **Indicators**) and aggregated on the case flyout **Indicators** section.
 - **Native verdicts** are hints the Wazuh pipeline already attached to the record (4.x VirusTotal / Maltiverse sibling alerts and CDB IOC rules; 5.0 engine enrichments). They need no configuration.
-- **Lookups** are the on-demand queries against the sources configured under **Settings > Intelligence > Enrichment**. They are manual: nothing in the plugin runs a lookup on its own, and automation rules never do (see [Automation never looks up](#automation-never-looks-up)).
+- **Lookups** are the queries against the sources configured under **Settings > Intelligence > Enrichment**. An analyst runs them from a record, and since 3.0.1 an optional background job can run them for new records (see [Automatic enrichment](#automatic-enrichment)). Automation rules never run one (see [Automation and verdicts](#automation-and-verdicts)).
 
-Lookups run as the signed-in user and are open to every analyst; only the source configuration (and the **Test** button) is restricted to plugin administrators (`all_access`).
+Lookups run as the signed-in user and need the **Run enrichment lookups** capability (`enrichment.lookup`), which the analyst preset includes. The source configuration, the automatic enrichment settings and the **Test** button need **Enrichment sources** (`settings.enrichment`), which the `all_access` and `wazuh_alert_manager_admin` roles hold. See [[Building a custom role|Custom-Roles]] for other combinations.
 
 ## Which indicators are extracted
 
@@ -46,7 +46,7 @@ The sibling-verdict fetch runs on both lines but only ever finds something on 4.
 
 ## Configuring sources (Settings > Intelligence > Enrichment)
 
-The page is titled **Enrichment sources**. It is administrator-only: a non-administrator sees the callout **Enrichment sources are administered by Wazuh administrators** ("Analysts can still run lookups from alerts and cases with the sources an administrator has enabled."). Nothing about enrichment lives in `opensearch_dashboards.yml`; the whole configuration is the `enrichment_settings` document in the plugin's meta index, edited here or through `GET`/`PUT /api/wazuh_alert_manager/enrichment/settings`.
+The page is titled **Enrichment sources**. Opening it and changing it both need the **Enrichment sources** capability (`settings.enrichment`); a user without it sees the callout **Enrichment sources are administered by Wazuh administrators** ("Analysts can still run lookups from alerts and cases with the sources an administrator has enabled."). Nothing about enrichment lives in `opensearch_dashboards.yml`; the whole configuration is the `enrichment_settings` document in the plugin's meta index, edited here or through `GET`/`PUT /api/wazuh_alert_manager/enrichment/settings`.
 
 ![Settings > Intelligence > Enrichment on a Wazuh 5.0 build: the built-in Wazuh CTI catalog (local) source and an AbuseIPDB source, each with its Test result](images/settings-enrichment.png)
 
@@ -127,6 +127,29 @@ On a 5.0 build the row **Wazuh CTI catalog (local)** (`wazuh_cti_local`, badge *
 
 **On Wazuh 4.x** none of this exists: the source is removed from the effective list (even a stored toggle), and no **CTI Explorer** link is rendered.
 
+## Automatic enrichment
+
+Off by default. Under **Settings > Intelligence > Enrichment**, the **Automatic enrichment** panel turns it on and sets:
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| **On / Off** | Off | Whether the job looks anything up. |
+| **Minimum severity** | High or higher | Severity floor. Level bands on Wazuh 4.x (0-3 low, 4-6 medium, 7-11 high, 12+ critical), severity labels on 5.0. |
+| **Indicator types** | ip, domain, url, hash | Which indicator types are looked up. A type is only looked up when an enabled source supports it. |
+| **Lookups per run** | 20 (1-200) | Lookups that ask a source, per run. Answers served from the cache do not count. |
+| **Maximum record age (minutes)** | 60 (5-10080) | Older records (event time) are left alone. |
+
+The settings are saved with **Save enrichment settings** in the same `enrichment_settings` document as the sources. Next to the switch the page shows the last run: records, lookups, cache hits, records that got a verdict, an estimate of what is waiting, and recent errors (`GET /api/wazuh_alert_manager/enrichment/auto/status`, needs `settings.enrichment`).
+
+How it works:
+
+- One dashboard replica runs the job (a lease), every `wazuh_alert_manager.enrichment.auto.tickSeconds` (default 30). `wazuh_alert_manager.enrichment.auto.enabled: false` in `opensearch_dashboards.yml` switches the job off on that replica regardless of the setting.
+- Each run takes recent records at or above the floor that carry no verdict yet (no stored verdict and no native one), oldest ingestion first, and looks up at most 5 indicators per record through the same path as the flyout: the cache, the per-source **Enabled** switches, the egress policy and the stored `enrichment` object are identical. Private and reserved addresses and path-only URLs are never sent.
+- A record is attempted once. If every source failed, nothing is written to the record and it is retried on later runs, three attempts in all. A source that keeps failing shows under **Recent lookup errors**.
+- Each lookup writes the same `enrichment_lookup` audit entry as a manual one, with `system:enrichment` as the user.
+- Changing the floor, the types or the age applies to records still inside the age window.
+- The job has its own timer and only reads the projection, so it does not slow down sync.
+
 ## Running a lookup from the alert flyout
 
 1. Open the record from the queue and pick **Enrichment** in the section rail (group Investigation). The rail badge shows the number of stored verdicts once there are any.
@@ -168,9 +191,13 @@ Only verdicts stored by a per-record lookup drive the badge and the filter. Nati
 
 Case-level lookups go through `POST /api/wazuh_alert_manager/enrichment/lookup` and are **session-only**: they populate the cache and are shown while the flyout is open, but nothing is written to the case or to the linked records. The stored badges in the **Lookups** column come from the linked records' own `enrichment.items` (one per source, newest wins), so to persist a verdict open the record and run the lookup there. The case report (**Report > Download Markdown / HTML**) includes an **Indicators** section with the native hints and stored verdicts, and an **Enrichment verdicts** table (indicator, type, source, verdict, score, tags, checked time and the records that carry it).
 
-## Automation never looks up
+## Automation and verdicts
 
-Automation rules (**Settings > Workflow > Automation rules**) never perform a live enrichment lookup and never read enrichment verdicts: the rule evaluator and planner have no condition on `enrichment.worst_verdict` and import nothing from the egress client. A rule can therefore never stall on a slow or failing intelligence source, and a malicious verdict stored by an analyst does not trigger a rule or a notification. Entity predicates of kind hash, domain and URL use the same canonical forms as indicator extraction, so a predicate value matches the extracted indicator byte for byte, but that comparison is local to the record. See [[Automation Rules]].
+Automation rules (**Settings > Workflow > Automation rules**) never perform a lookup: the evaluator imports nothing from the egress client, so a rule can never stall on a slow or failing intelligence source.
+
+Since 3.0.1 a rule can read a verdict that is already on the record. The **Enrichment verdict** match condition compares the record's worst verdict (stored lookups and native matches). A record that has a verdict at ingestion is evaluated then; a record that gets one later, from an analyst's lookup or from automatic enrichment, is put back into the automation queue for the rules that carry the condition, and each rule acts on a record at most once. Use the rule's **Notify** action to be told about a malicious verdict. See [[Automation Rules]].
+
+Entity predicates of kind hash, domain and URL use the same canonical forms as indicator extraction, so a predicate value matches the extracted indicator byte for byte, but that comparison is local to the record.
 
 ## Limits at a glance
 
@@ -186,10 +213,11 @@ Automation rules (**Settings > Workflow > Automation rules**) never perform a li
 | Native threat matches / GeoIP hints per record | 20 / 4 |
 | Linked records aggregated per case | 5000 |
 | Local CTI catalog hits read (5.0) | 20 |
+| Automatic enrichment: lookups per run / indicators per record / attempts per record | 20 by default, up to 200 / 5 / 3 |
 
 ## Not available
 
-- No automatic or background enrichment, no automation-rule condition or action on verdicts, no notification event for a malicious verdict.
+- No dedicated notification event for a malicious verdict (use an automation rule with the **Enrichment verdict** condition and a **Notify** action), no verdict condition on correlated-burst rules, and no automatic re-check of a record that already has a verdict.
 - No provider kinds other than AbuseIPDB, MISP, Generic HTTP (JSON) and the 5.0 local CTI catalog (no VirusTotal, Maltiverse, OTX, Shodan, GreyNoise or urlscan lookups; the 4.x VirusTotal / Maltiverse *native hints* are read, not queried). Generic HTTP is `GET` + JSON only.
 - No lookups for user, process or host indicators, nor for path-only URLs.
 - No clean verdict from MISP or the local CTI catalog; no `unknown` option in the queue filter.

@@ -103,7 +103,7 @@
 ## Workbench
 
 - On Wazuh 5.0 the queue filter and the rule editor ask for a **severity**
-  (low, medium, high, critical) instead of a numeric level, which 5.0 findings
+  (informational, low, medium, high, critical) instead of a numeric level, which 5.0 findings
   do not carry. Wazuh 4.x keeps the level range.
 - The linked findings or alerts table of a case is easier to scan: description
   with agent and rule underneath, severity, status, evidence state and time,

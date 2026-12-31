@@ -2,18 +2,21 @@
 
 ![Storage generations, lifecycle policy, rollover, retention, retirement, and restore controls](images/storage-lifecycle.png)
 
-Wazuh Alert Manager uses the identity and effective roles already established by the Wazuh indexer Security plugin. It does not maintain a second user database, accept client-supplied identity headers, or define a plugin-specific *administrator* role. The three roles `install.sh` creates in 3.0 (see [Installer-created roles](#installer-created-roles-30)) grant index access to the dashboard's service user and, optionally, to analysts; they never make anyone a plugin administrator.
+Wazuh Alert Manager uses the identity and effective roles already established by the Wazuh indexer Security plugin. It does not maintain a second user database and does not accept client-supplied identity headers. Two layers decide what a signed-in user may do: OpenSearch index permissions decide which plugin data they can read and write, and plugin **capabilities**, assigned to security role names under **Settings > Administration > Access**, decide which actions the plugin allows. Lifecycle management is not a capability and stays a role-name check. [[Building a custom role|Custom-Roles]] describes both layers in full; this page summarises them and covers lifecycle. The service roles `install.sh` creates (see [Installer-created roles](#installer-created-roles-30)) grant index and delivery access to the dashboard's service user and carry no capability.
 
 Everything on this page applies to both supported lines — Wazuh 5.0 (OpenSearch Dashboards 3.6.0) and Wazuh 4.12–4.14 (OpenSearch Dashboards 2.19.x). The plugin's own stores, aliases, retention rules and role checks are identical; only the native read-only source and the 5.0 provisioning path differ, and those differences are called out where they occur.
 
 ## Authorization matrix
 
-The plugin recognises exactly two effective OpenSearch Security roles:
+The plugin evaluates the user's effective OpenSearch Security roles in two ways:
 
-- **Plugin administrator** = `all_access`.
-- **Lifecycle manager** = `all_access` or `index_management_full_access`.
+- **Capabilities.** Every state-changing action outside lifecycle needs one of 22 plugin capabilities. An administrator assigns them to any security role name under **Settings > Administration > Access**, and a user holds the capabilities of every listed role they are mapped to. Four preset roles are fixed and cannot be edited: `all_access` and `wazuh_alert_manager_admin` hold all 22 (the **plugin administrator**), `wazuh_alert_manager_analyst` holds the Findings, Cases and Intelligence groups (the **analyst** set, 10 capabilities), and `wazuh_alert_manager_readonly` holds none (the **read-only viewer**: every state-changing action is refused with a 403, reading and exporting stay allowed). The read-only preset overrides every other role except the two administrator presets.
+- **Users with no listed role.** A signed-in user whose roles match no preset and no custom role gets the analyst set by default, which is how the plugin behaved before capabilities existed. The Access page can switch that default to read-only.
+- **Lifecycle manager** = `all_access` or `index_management_full_access`. This is a role-name check, not a capability: the plugin admin role does **not** manage lifecycle, and no custom role can be given it.
 
-| Operation | Required effective OpenSearch Security role |
+The capability catalogue, the index permissions a custom role needs and worked recipes are in [[Building a custom role|Custom-Roles]]. The route-by-route table is in [[Security Model#who-can-do-what]].
+
+| Operation | Required capability or effective OpenSearch Security role |
 | --- | --- |
 | View Workbench storage health, source state, lifecycle policy, migration status, and generation state | Any user who can use the plugin |
 | Save rollover and retention settings (**Save lifecycle policy**) | `all_access` or `index_management_full_access` |
@@ -24,9 +27,26 @@ The plugin recognises exactly two effective OpenSearch Security roles:
 | Restore missing alerts from a retained generation; reopen an archived case | `all_access` or `index_management_full_access`, plus explicit confirmation |
 | Permanently purge a validated, retained generation | `all_access` or `index_management_full_access`, plus explicit confirmation |
 | Place or release an evidence hold on a linked record in a case | `all_access` or `index_management_full_access` |
-| Save AI analysis settings; create, update, preview, enable, roll back or delete automation rules; pause the automation queue or retry/resolve its dead letters | `all_access` |
-| Save task lists, the SLA policy, notification channels, enrichment sources, asset criticality entries and report schedules; run a notification test, an SLA backfill or a report **Run now** | `all_access` |
-| Remove another user's comment, attachment or case task | `all_access` (the author, and for tasks the case assignee, may remove their own) |
+| Change a status other than closing, assign, link related records, add records to a case | **Triage findings** (`alerts.triage`) |
+| Close an alert or finding, set its disposition, also in bulk | **Close findings** (`alerts.close`) |
+| Add a comment, delete your own | **Write comments** (`comments.write`) |
+| Create a case; edit one, link and unlink records; close one | **Create cases** (`cases.create`); **Edit cases** (`cases.edit`); **Close cases** (`cases.close`) |
+| Add, tick, edit and remove your own case tasks, apply a task list; add an attachment, remove your own | **Manage case tasks** (`cases.tasks`); **Manage case attachments** (`cases.attachments`) |
+| Run or refresh an enrichment lookup; generate an AI analysis | **Run enrichment lookups** (`enrichment.lookup`); **Run AI analysis** (`ai.analyze`) |
+| Create, update, preview, enable, roll back or delete automation rules; run a rule on existing records | **Manage automation rules** (`rules.manage`) |
+| Pause the automation queue, change its caps, retry or resolve its dead letters | **Operate the automation queue** (`automation.operate`) |
+| Save task lists | **Task lists** (`settings.taskLists`) |
+| Save the SLA policy, start the SLA due-date backfill | **SLA policy** (`settings.sla`) |
+| Save notification channels, run a notification test, retry an outbox entry, read full delivery errors | **Notifications** (`settings.notifications`) |
+| Open and save enrichment sources and automatic enrichment, test a source | **Enrichment sources** (`settings.enrichment`) |
+| Save AI analysis settings | **AI provider** (`settings.ai`) |
+| Open and save asset criticality entries, run **Test match** | **Asset criticality** (`settings.assets`) |
+| Open and save report schedules, **Run now** | **Report schedules** (`settings.reports`) |
+| Remove another user's comment, attachment or case task | **Moderate content** (`content.moderate`); the author, and for tasks the case assignee, may remove their own |
+| Open and edit the access policy | **Manage access** (`access.manage`) |
+| Run the case evidence backfill, see detailed Discover bridge diagnostics | **System maintenance** (`system.maintain`) |
+
+The lifecycle rows are role-name checks and cannot be delegated through the Access page. Every other row is a capability: the `all_access` and `wazuh_alert_manager_admin` roles hold all of them, `wazuh_alert_manager_analyst` holds the six rows from triage to enrichment lookups and AI analysis, and any other role holds what the access policy gives it (see [[Building a custom role|Custom-Roles]]). A 403 from a capability check names the missing capability.
 
 All checks are repeated in the server route. Disabling or hiding a Workbench control is only a usability aid and is not the security boundary. A user the Security plugin cannot name (anonymous identity) is refused every gated action.
 
@@ -34,7 +54,7 @@ All checks are repeated in the server route. Disabling or hiding a Workbench con
 
 ## Installer-created roles (3.0)
 
-`install.sh` creates and maps up to three OpenSearch Security roles. They are **service grants**: they let the plugin read or write specific indices. None of them grants plugin administration or lifecycle management, which still require `all_access` or `index_management_full_access` in the user's effective roles.
+`install.sh` creates and maps up to three OpenSearch Security roles. They are **service grants**: they let the plugin read or write specific indices. None of them grants plugin administration or lifecycle management.
 
 | Role | Grants | Mapped to | When | Opt-out |
 | --- | --- | --- | --- | --- |
@@ -46,17 +66,31 @@ All checks are repeated in the server route. Disabling or hiding a Workbench con
 
 **On Wazuh 4.x:** the dashboard user already holds `manage_wazuh_index` (write on `wazuh-*`), so the store role is neither created nor needed; the installer returns early for OpenSearch Dashboards 2.x.
 
+### Access roles for people (3.0.1)
+
+Routes act as the signed-in user, so a user without `all_access` needs index permissions on the plugin's two prefixes. `install.sh` creates three roles for that on both lines and maps **nobody** to them; it prints the `rolesmapping` calls. Opt out with `--skip-access-roles`.
+
+| Role | Grants (only on `wazuh-alert-status-v2-*` and `wazuh-alert-manager-v2-*`) | Plugin behaviour |
+| --- | --- | --- |
+| `wazuh_alert_manager_admin` | `read`, `write`, index metadata read, refresh; cluster `cluster_composite_ops`, the three delivery permissions of `wazuh_alert_manager_notify`, and `cluster:monitor/task/get` plus `cluster:admin/tasks/cancel` (for the SLA due-date backfill) | Preset: every capability (plugin administrator). Not a lifecycle manager |
+| `wazuh_alert_manager_analyst` | `read`, `write`, index metadata read, refresh; cluster `cluster_composite_ops` | Preset: the Findings, Cases and Intelligence capabilities (analyst) |
+| `wazuh_alert_manager_readonly` | `read`, index metadata read; cluster `cluster_composite_ops_ro` | Preset: no capability (read-only viewer). Every state-changing route answers 403, whatever other custom role is mapped |
+
+None of them can create, delete, roll over or re-alias an index. Map them in addition to the user's usual dashboard role and `wazuh_alert_manager_native_read`. Roles add up: the indexer only stays read-only for a viewer when no other mapped role grants write on the plugin prefixes, while the plugin refuses that viewer's writes regardless.
+
+These three are also the fixed capability presets. For any other combination, for example a role that may manage automation rules but not close cases, give a custom role the index permissions of `wazuh_alert_manager_analyst` and assign its capabilities under **Settings > Administration > Access**; see [[Building a custom role|Custom-Roles]]. An install that created the roles before 3.0.1 should re-run `install.sh --grant-roles` so `wazuh_alert_manager_admin` gains the two task permissions.
+
 Re-apply every grant later with `install.sh --grant-roles` (or the store role alone with `--grant-store-role`). Without the two optional roles the plugin degrades rather than fails: asset chips read "no access" and notification deliveries stay queued with a 403 in `last_error`. See [[Security Model#roles-the-plugin-needs]].
 
 ## Internal users
 
-Follow the Wazuh procedure for creating an internal user and mapping it to an indexer role and a Wazuh role. A normal Wazuh administrator mapped to `all_access` automatically receives plugin administration and lifecycle administration. A storage operator can instead be mapped to the existing `index_management_full_access` role to receive lifecycle controls without receiving the plugin's broader administrator operations. Analysts who should see asset context chips and local CTI verdicts also need `wazuh_alert_manager_native_read`.
+Follow the Wazuh procedure for creating an internal user and mapping it to an indexer role and a Wazuh role. A normal Wazuh administrator mapped to `all_access` automatically receives plugin administration and lifecycle administration. To delegate plugin administration without `all_access`, map the user to `wazuh_alert_manager_admin`; map people who should only look to `wazuh_alert_manager_readonly`, and analysts without broader roles to `wazuh_alert_manager_analyst`. For anything in between, create a custom role and assign its capabilities under **Settings > Administration > Access** (see [[Building a custom role|Custom-Roles]]). A storage operator can instead be mapped to the existing `index_management_full_access` role to receive lifecycle controls without receiving the plugin's broader administrator operations. Analysts who should see asset context chips and local CTI verdicts also need `wazuh_alert_manager_native_read`.
 
 Wazuh documentation: [Wazuh RBAC—create and map internal users](https://documentation.wazuh.com/current/user-manual/user-administration/rbac.html)
 
 ## SSO
 
-Wazuh SAML configurations use `roles_key` to receive IdP groups/roles as backend roles. Map the administrator or storage-operator group to `all_access` or `index_management_full_access` in the Wazuh indexer, and the analyst group to `wazuh_alert_manager_native_read`. The resulting effective role is what the plugin evaluates, so no plugin configuration changes are required when the IdP, group name, or organizational structure changes.
+Wazuh SAML configurations use `roles_key` to receive IdP groups/roles as backend roles. Map the administrator or storage-operator group to `all_access` or `index_management_full_access` in the Wazuh indexer (or to `wazuh_alert_manager_admin` for plugin administration without cluster rights), and the analyst group to `wazuh_alert_manager_analyst` and `wazuh_alert_manager_native_read`. The resulting effective role is what the plugin evaluates, so no plugin configuration changes are required when the IdP, group name, or organizational structure changes.
 
 Wazuh documentation: [Single Sign-On](https://documentation.wazuh.com/current/user-manual/user-administration/single-sign-on/index.html)
 
